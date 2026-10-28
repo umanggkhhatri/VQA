@@ -9,7 +9,7 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 | Document | Phase | Status | Description |
 |---|---|:---:|---|
 | [Phase 1: Foundation](phase_1_foundation.md) | Phase 1 | ✅ Complete | Full technical specification of runtime dataclasses, configuration schema, dataset loaders, official scorers, trace logging, and answer normalization. |
-| **Phase 2: Backbones & Baselines** | Phase 2 | ⏳ Pending | VLM, LLM, and Embedder model wrappers with frozen backbone baselines. |
+| [Phase 2: Backbones & Baselines](phase_2_backbones.md) | Phase 2 | ✅ Complete | Unified VLM, LLM, and Embedder model wrappers with frozen direct-answering baseline runner. |
 | **Phase 3: Agents & MVKB** | Phase 3 | ⏳ Pending | Specialized reasoning capabilities, Multi-View Knowledge Base, and evidence grounding. |
 | **Phase 4: Graph-of-Thought** | Phase 4 | ⏳ Pending | Relational GoT graph, novelty admission gate, and signed relational propagation. |
 | **Phase 5: Verifier & Failure Memory** | Phase 5 | ⏳ Pending | Cross-modal visual judge, faithfulness feedback, and persistent failure memory. |
@@ -19,8 +19,9 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 
 ---
 
-## Quick Navigation for Phase 1 Deliverables
+## Quick Navigation
 
+### Phase 1 Deliverables
 * **Core Runtime Types (§5):** Detailed API and field reference for all 10 dataclasses (`Sample`, `Candidate`, `Evidence`, `KnowledgeTuple`, `GoTNode`, `GoTEdge`, `Verification`, `FailureRecord`, `ControllerState`, `Trace`) $\to$ [phase_1_foundation.md#2-module-1-coretypespy-runtime-dataclasses](phase_1_foundation.md#2-module-1-coretypespy-runtime-dataclasses).
 * **Configuration & Schema Validation:** Loading YAML configs, strict key validation, and bounds checking $\to$ [phase_1_foundation.md#3-module-2-coreconfigpy-yaml-config-loader--schema-validation](phase_1_foundation.md#3-module-2-coreconfigpy-yaml-config-loader--schema-validation).
 * **Dataset Loaders:** Interfaces for ScienceQA, OK-VQA, VQA-Introspect, and MATH with offline fallback $\to$ [phase_1_foundation.md#4-module-3-datasetsloaderspy-dataset-ingestion--benchmarks](phase_1_foundation.md#4-module-3-datasetsloaderspy-dataset-ingestion--benchmarks).
@@ -29,14 +30,26 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 * **Answer Normalization:** Text cleaning, multiple-choice extraction, and LaTeX math normalization $\to$ [phase_1_foundation.md#7-module-6-utilstext_normpy-answer-normalization--math-parsing](phase_1_foundation.md#7-module-6-utilstext_normpy-answer-normalization--math-parsing).
 * **Architectural Invariants & Cross-Phase Rules:** Strict invariants that all future phases must respect $\to$ [phase_1_foundation.md#9-architectural-invariants--cross-phase-rules](phase_1_foundation.md#9-architectural-invariants--cross-phase-rules).
 
+### Phase 2 Deliverables
+* **Unified VLM Wrapper:** BLIP-2, LLaVA, and Qwen2-VL support with calibrated beam-search candidate generation $\to$ [phase_2_backbones.md#2-module-1-backbonesvlmp-unified-vlm-wrapper](phase_2_backbones.md#2-module-1-backbonesvlmp-unified-vlm-wrapper).
+* **Unified LLM Wrapper:** Phi-3, Qwen2.5, and OpenAI API support with prompt formatting and greedy/sampling decoding $\to$ [phase_2_backbones.md#3-module-2-backbonesllmpy-unified-llm-wrapper](phase_2_backbones.md#3-module-2-backbonesllmpy-unified-llm-wrapper).
+* **Dense Embedder:** Sentence-transformers MiniLM wrapper returning normalized $(N, 384)$ embeddings with verified cosine similarity $\to$ [phase_2_backbones.md#4-module-3-backbonesembedderpy-embedder-wrapper](phase_2_backbones.md#4-module-3-backbonesembedderpy-embedder-wrapper).
+* **Frozen Baseline Pipeline:** Zero-shot evaluation across ScienceQA, OK-VQA, VQA-Introspect, and MATH $\to$ [phase_2_backbones.md#5-module-4-scriptsrun_baselinepy-frozen-baseline-runner](phase_2_backbones.md#5-module-4-scriptsrun_baselinepy-frozen-baseline-runner).
+
 ---
 
 ## Verification & Unit Testing
 
-All foundation components are verified via the Phase 1 test suite:
+All components are verified via the Phase 1 and Phase 2 test suites:
 
 ```bash
+# Run full suite (61 tests)
+pytest tests/ -v
+
+# Run individual test suites
 pytest tests/test_phase1.py -v
+pytest tests/test_phase2.py -v
+pytest tests/test_integration_phase1_phase2.py -v
 ```
 
-All 31 unit tests pass with 100% test coverage over Phase 1 deliverables.
+All 61 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.

@@ -184,26 +184,33 @@ def normalize_choice(pred: str, choices: Optional[List[str]] = None) -> str:
         return ""
     raw = str(pred).strip()
 
+    # Look for explicit choice markers: "choice B", "option (B)", "the answer is (C)", "(B)", "^B$"
+    letter_or_digit = ""
+    # 1. Parenthesized marker like "(C)" or "(c)" anywhere
+    m_paren = re.search(r"\(([A-Za-z0-9])\)", raw)
+    if m_paren:
+        letter_or_digit = m_paren.group(1).upper()
+    else:
+        # 2. Choice/option/answer prefix
+        m_pref = re.search(
+            r"(?:choice|option|answer\s+is)\s*[:\-]?\s*\(?([A-Za-z0-9])\)?",
+            raw,
+            re.IGNORECASE,
+        )
+        if m_pref:
+            letter_or_digit = m_pref.group(1).upper()
+        else:
+            # 3. Standalone letter or digit
+            m_stand = re.search(r"^\(?([A-Za-z0-9])\)?[\.:\s]*$", raw)
+            if m_stand:
+                letter_or_digit = m_stand.group(1).upper()
+
     if choices:
         # First check if raw string matches any choice directly or normalized
         norm_raw = normalize_answer(raw)
         for choice in choices:
             if normalize_answer(choice) == norm_raw:
                 return choice
-
-        # Look for explicit choice markers: "choice B", "option (B)", "B)", "(B)", "^B$"
-        # Match pattern where letter is preceded by marker or stands alone
-        patterns = [
-            r"^(?:choice|option)\s*[:\-]?\s*\(?([A-Za-z0-9])\)?",
-            r"^\(?([A-Za-z0-9])\)[\.:\s]*",
-            r"^([A-Za-z0-9])$",
-        ]
-        letter_or_digit = ""
-        for pat in patterns:
-            m = re.search(pat, raw, re.IGNORECASE)
-            if m:
-                letter_or_digit = m.group(1).upper()
-                break
 
         if letter_or_digit:
             if len(letter_or_digit) == 1 and "A" <= letter_or_digit <= "Z":
@@ -221,6 +228,10 @@ def normalize_choice(pred: str, choices: Optional[List[str]] = None) -> str:
         for choice in choices:
             if soft_match(raw, choice):
                 return choice
+
+    # If no choices provided but an explicit choice letter was found, return the letter
+    if letter_or_digit and len(letter_or_digit) == 1 and "A" <= letter_or_digit <= "Z":
+        return letter_or_digit
 
     return normalize_answer(raw)
 
@@ -243,8 +254,7 @@ def _extract_boxed_content(text: str) -> str:
 
     if depth == 0:
         boxed_inner = text[start : i - 1]
-        # Replace the boxed construct with inner content
-        return (text[:idx] + " " + boxed_inner + " " + text[i:]).strip()
+        return boxed_inner.strip()
     return text
 
 

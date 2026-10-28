@@ -430,8 +430,8 @@ BTP2/
 │       └── math.yaml                   # MATH benchmark evaluation config
 ├── docs/                               # Phase specifications & architectural manuals
 │   ├── README.md                       # Documentation index & navigation portal
-│   └── phase_1_foundation.md           # Full Phase 1 technical specification & API manual
-
+│   ├── phase_1_foundation.md           # Full Phase 1 technical specification & API manual
+│   └── phase_2_backbones.md            # Full Phase 2 technical specification & API manual
 ├── src/amgot_vqa/                      # Primary package source directory
 │   ├── __init__.py                     # Package entry point
 │   ├── core/                           # Foundation runtime primitives & configuration
@@ -448,9 +448,10 @@ BTP2/
 │   │   ├── trace_logger.py             # Per-sample atomic JSONL tracer adhering to §17
 │   │   └── experiment.py               # Experiment manager [Phase 2]
 │   ├── backbones/                      # Frozen vision & language models [Phase 2]
+│   │   ├── __init__.py                 # Exports VLMClient, LLMClient, SentenceEmbedder
 │   │   ├── vlm.py                      # Unified VLM wrapper (BLIP-2/LLaVA/Qwen2-VL)
 │   │   ├── llm.py                      # LLM wrapper (Phi-3/Qwen2.5/OpenAI)
-│   │   └── embedder.py                 # SentenceTransformer wrapper
+│   │   └── embedder.py                 # Dense SentenceTransformer embedder ((N, 384), cos())
 │   ├── agents/                         # Capability-specialized reasoning agents [Phase 3]
 │   │   ├── base.py                     # BaseAgent interface + Evidence schema
 │   │   ├── specialized.py              # 6 role-conditioned agents (vis, spa, cnt, sem, com, log)
@@ -490,23 +491,35 @@ BTP2/
 │   ├── __init__.py
 │   ├── loaders.py
 │   └── scorers.py
+├── backbones/                          # Root convenience forwarding wrapper for amgot_vqa.backbones
+│   ├── __init__.py
+│   ├── vlm.py
+│   ├── llm.py
+│   └── embedder.py
 ├── utils/                              # Root convenience forwarding wrapper for amgot_vqa.utils
 │   ├── __init__.py
 │   ├── text_norm.py
 │   └── trace_logger.py
+├── scripts/                            # Experiment and evaluation scripts [Phases 2 & 8]
+│   ├── run_baseline.py                 # Frozen-backbone direct-answering baseline runner
+│   ├── run_eval.py                     # Full evaluation across benchmarks [Phase 8]
+│   ├── run_ablations.py                # Automated ablation runner [Phase 8]
+│   └── generate_tables.py              # Auto-generate paper tables from traces [Phase 8]
+├── results/                            # Baseline and evaluation output artifacts
+│   └── baseline/                       # Frozen baseline evaluation results, tables & traces
+│       ├── baseline_results.json
+│       ├── baseline_summary.md
+│       └── traces/                     # Per-dataset §17 JSONL trace logs
 ├── tests/                              # Unit & integration test suites
 │   ├── test_phase1.py                  # Phase 1 Foundation test suite (31 unit tests)
+│   ├── test_phase2.py                  # Phase 2 Backbones & Baseline test suite (15 unit tests)
+│   ├── test_integration_phase1_phase2.py # Cross-phase end-to-end integration test suite (15 tests)
 │   ├── test_got.py                     # GoT propagation unit tests [Phase 4]
 │   ├── test_novelty.py                 # Novelty gate tests [Phase 4]
 │   ├── test_verifier.py                # Verifier & failure memory tests [Phase 5]
 │   ├── test_action_mask.py             # Action masking at t=0 [Phase 6]
 │   ├── test_state_encoder.py           # Fixed-dim output verification [Phase 6]
 │   └── test_env_smoke.py               # Random-valid policy smoke test [Phase 6]
-├── scripts/                            # Experiment and evaluation scripts [Phases 2 & 8]
-│   ├── run_baseline.py                 # Frozen-backbone baseline
-│   ├── run_eval.py                     # Full evaluation across benchmarks
-│   ├── run_ablations.py                # Automated ablation runner
-│   └── generate_tables.py              # Auto-generate paper tables from traces
 └── personal/                           # [gitignored] Reference papers, notes & legacy notebook
 ```
 
@@ -621,15 +634,16 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | `requirements.txt` | root | `pip install -r requirements.txt` succeeds | ✅ Complete |
 
 
-### Phase 2: Backbone Wrappers + Frozen Baseline
-**Deliverable:** Working VLM/LLM/embedder, frozen-backbone baseline accuracy on all datasets
+### Phase 2: Backbone Wrappers + Frozen Baseline — ✅ Completed
+**Deliverable:** Working VLM/LLM/embedder, frozen-backbone baseline accuracy on all datasets, 15 unit/smoke tests, and Markdown summary table.  
+> 📖 Detailed Technical Specification: [`docs/phase_2_backbones.md`](docs/phase_2_backbones.md)
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Unified VLM wrapper | `backbones/vlm.py` | Supports BLIP-2, LLaVA, Qwen2-VL; `vlm_generate()` smoke test |
-| LLM wrapper | `backbones/llm.py` | Supports Phi-3, Qwen2.5, OpenAI; `llm_complete()` smoke test |
-| Embedder wrapper | `backbones/embedder.py` | `embed()` returns (N, 384) normalized; `cos()` correct |
-| Frozen-backbone baseline script | `scripts/run_baseline.py` | VLM direct answer → per-dataset accuracy table saved |
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Unified VLM wrapper | `backbones/vlm.py` (`src/amgot_vqa/backbones/vlm.py`) | Supports BLIP-2, LLaVA, Qwen2-VL; `vlm_generate()` smoke test | ✅ Complete |
+| LLM wrapper | `backbones/llm.py` (`src/amgot_vqa/backbones/llm.py`) | Supports Phi-3, Qwen2.5, OpenAI; `llm_complete()` smoke test | ✅ Complete |
+| Embedder wrapper | `backbones/embedder.py` (`src/amgot_vqa/backbones/embedder.py`) | `embed()` returns (N, 384) normalized; `cos()` correct | ✅ Complete |
+| Frozen-backbone baseline script | `scripts/run_baseline.py` | VLM direct answer → per-dataset accuracy table saved | ✅ Complete |
 
 ### Phase 3: Agents + MVKB + Grounding
 **Deliverable:** 6 specialized agents, evidence grounding, MVKB construction — all deterministic
