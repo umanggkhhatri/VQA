@@ -1,0 +1,64 @@
+# AMGoT-VQA Default Configuration
+# Conforms to specifications in README.md (§4, §6, §10)
+
+general:
+  seed: 42
+  config_version: "1.0.0"
+
+models:
+  vlm_choice: "blip2_3b"
+  llm_model: "Qwen/Qwen2.5-3B-Instruct"
+  embed_model: "all-MiniLM-L6-v2"
+  load_in_8bit: true
+  device: "auto"
+
+reasoning:
+  K: 5
+  T_max: 5
+  tau: 0.3
+  epsilon: 0.3
+  eta: 0.85
+  num_issues: 1
+  initial_budget: 10.0
+
+novelty:
+  tau_d: 0.75
+  tau_r: 0.3
+
+got:
+  lambda_r: 0.5
+  min_relation_conf: 0.5
+  max_comparison_pairs: 10
+
+verifier:
+  alpha: 0.6
+  delta: 0.15
+  tau_f: 0.5
+  lambda_c: 1.0
+
+reward:
+  lambda_ig: 1.0
+  lambda_f: 1.0
+  lambda_r: 0.5
+  cost_invoke: 0.1
+  cost_expand: 0.05
+  cost_compare: 0.05
+  cost_revise: 0.05
+  cost_verify: 0.05
+  cost_stop: 0.0
+  penalty_redundancy: 0.2
+  penalty_verifier_fail: 0.3
+
+terminal:
+  eta_belief_faith: 0.5
+
+dataset:
+  name: "scienceqa"
+  split: "test"
+  max_samples: 50
+  data_dir: "data"
+
+paths:
+  out_dir: "results"
+  checkpoint_dir: "results/checkpoints"
+  trace_dir: "outputs/traces"

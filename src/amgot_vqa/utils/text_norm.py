@@ -1,0 +1,286 @@
+"""
+Answer normalization and text processing utilities for AMGoT-VQA.
+
+Ports and extends the normalization and soft matching methods from the reference
+notebook and implements standard VQA / MATH answer processing.
+"""
+
+from __future__ import annotations
+
+import re
+import string
+from typing import List, Optional
+
+
+_NUMBER_WORDS = {
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+    "eleven": "11",
+    "twelve": "12",
+}
+
+_CONTRACTIONS = {
+    "aint": "ain't",
+    "arent": "aren't",
+    "cant": "can't",
+    "couldve": "could've",
+    "couldnt": "couldn't",
+    "didnt": "didn't",
+    "doesnt": "doesn't",
+    "dont": "don't",
+    "hadnt": "hadn't",
+    "hasnt": "hasn't",
+    "havent": "haven't",
+    "hed": "he'd",
+    "hell": "he'll",
+    "hes": "he's",
+    "howd": "how'd",
+    "howll": "how'll",
+    "hows": "how's",
+    "id": "i'd",
+    "ill": "i'll",
+    "im": "i'm",
+    "ive": "i've",
+    "isnt": "isn't",
+    "itd": "it'd",
+    "itll": "it'll",
+    "its": "it's",
+    "shant": "shan't",
+    "shed": "she'd",
+    "shell": "she'll",
+    "shes": "she's",
+    "shouldve": "should've",
+    "shouldnt": "shouldn't",
+    "thatd": "that'd",
+    "thats": "that's",
+    "thered": "there'd",
+    "theres": "there's",
+    "theyd": "they'd",
+    "theyll": "they'll",
+    "theyre": "they're",
+    "theyve": "they've",
+    "wasnt": "wasn't",
+    "wed": "we'd",
+    "wedve": "we'd've",
+    "well": "we'll",
+    "were": "we're",
+    "weve": "we've",
+    "werent": "weren't",
+    "whatd": "what'd",
+    "whatll": "what'll",
+    "whatre": "what're",
+    "whats": "what's",
+    "whatve": "what've",
+    "whens": "when's",
+    "whered": "where'd",
+    "wheres": "where's",
+    "whereve": "where've",
+    "whod": "who'd",
+    "wholl": "who'll",
+    "whos": "who's",
+    "whove": "who've",
+    "whyd": "why'd",
+    "whyre": "why're",
+    "whys": "why's",
+    "wont": "won't",
+    "wouldve": "would've",
+    "wouldnt": "wouldn't",
+    "yall": "y'all",
+    "youd": "you'd",
+    "youll": "you'll",
+    "youre": "you're",
+    "youve": "you've",
+}
+
+_MANUAL_MAP = {
+    "none": "0",
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "ten": "10",
+}
+
+_ARTICLES = {"a", "an", "the"}
+
+
+def normalize_answer(s: str) -> str:
+    """
+    Standard VQA answer normalization.
+    Performs lowercasing, punctuation stripping, article removal,
+    and digit normalization following official VQA evaluation standards.
+    """
+    if s is None:
+        return ""
+    text = str(s).strip().lower()
+
+    # Replace newlines and tabs with spaces
+    text = text.replace("\n", " ").replace("\t", " ")
+
+    # Expand digits from word form if standalone
+    words = text.split()
+    new_words = []
+    for w in words:
+        clean_w = w.strip(string.punctuation)
+        if clean_w in _NUMBER_WORDS:
+            new_words.append(_NUMBER_WORDS[clean_w])
+        elif clean_w in _ARTICLES:
+            continue
+        else:
+            new_words.append(w)
+    text = " ".join(new_words)
+
+    # Normalize punctuation: replace hyphens with spaces, remove other punctuation
+    text = text.replace("-", " ")
+    for p in string.punctuation:
+        if p not in {".", "/"}:
+            text = text.replace(p, "")
+        else:
+            # If not surrounded by digits, remove period
+            text = re.sub(r"(?<!\d)\.(?!\d)", "", text)
+
+    # Remove extra spaces
+    text = " ".join(text.split()).strip()
+    return text
+
+
+def soft_match(pred: str, gt: str) -> bool:
+    """
+    Ported and extended from reference notebook Cell 15.
+    Checks exact match, containment, or normalized equivalence.
+    """
+    p = normalize_answer(pred)
+    g = normalize_answer(gt)
+    if not p or not g:
+        return False
+    if p == g:
+        return True
+    if g in p or p in g:
+        return True
+    return False
+
+
+def normalize_choice(pred: str, choices: Optional[List[str]] = None) -> str:
+    """
+    Normalizes a multiple-choice response to choice text or index.
+    Recognizes patterns such as 'A', '(A)', 'Choice A: ...', 'option 1', etc.
+    """
+    if pred is None:
+        return ""
+    raw = str(pred).strip()
+
+    if choices:
+        # First check if raw string matches any choice directly or normalized
+        norm_raw = normalize_answer(raw)
+        for choice in choices:
+            if normalize_answer(choice) == norm_raw:
+                return choice
+
+        # Look for explicit choice markers: "choice B", "option (B)", "B)", "(B)", "^B$"
+        # Match pattern where letter is preceded by marker or stands alone
+        patterns = [
+            r"^(?:choice|option)\s*[:\-]?\s*\(?([A-Za-z0-9])\)?",
+            r"^\(?([A-Za-z0-9])\)[\.:\s]*",
+            r"^([A-Za-z0-9])$",
+        ]
+        letter_or_digit = ""
+        for pat in patterns:
+            m = re.search(pat, raw, re.IGNORECASE)
+            if m:
+                letter_or_digit = m.group(1).upper()
+                break
+
+        if letter_or_digit:
+            if len(letter_or_digit) == 1 and "A" <= letter_or_digit <= "Z":
+                idx = ord(letter_or_digit) - ord("A")
+                if 0 <= idx < len(choices):
+                    return choices[idx]
+            elif letter_or_digit.isdigit():
+                idx = int(letter_or_digit)
+                if 0 <= idx < len(choices):
+                    return choices[idx]
+                if 1 <= idx <= len(choices):
+                    return choices[idx - 1]
+
+        # Soft match against choices
+        for choice in choices:
+            if soft_match(raw, choice):
+                return choice
+
+    return normalize_answer(raw)
+
+
+def _extract_boxed_content(text: str) -> str:
+    """Extracts content inside \\boxed{...} with support for nested braces."""
+    idx = text.find("\\boxed{")
+    if idx == -1:
+        return text
+
+    start = idx + len("\\boxed{")
+    depth = 1
+    i = start
+    while i < len(text) and depth > 0:
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+        i += 1
+
+    if depth == 0:
+        boxed_inner = text[start : i - 1]
+        # Replace the boxed construct with inner content
+        return (text[:idx] + " " + boxed_inner + " " + text[i:]).strip()
+    return text
+
+
+def normalize_math(s: str) -> str:
+    """
+    Normalizes mathematical solutions and expressions (strips LaTeX wrappers,
+    equations markers, and spaces).
+    """
+    if s is None:
+        return ""
+    text = str(s).strip()
+
+    # Strip dollar signs
+    text = text.replace("$", "").strip()
+
+    # Extract \\boxed{...} handling nested braces
+    text = _extract_boxed_content(text)
+
+    # Strip \\text{...}
+    text = re.sub(r"\\text\{([^}]+)\}", r"\1", text)
+
+    # Standardize common LaTeX math constructs
+    text = text.replace("\\left(", "(").replace("\\right)", ")")
+    text = text.replace("\\left[", "[").replace("\\right]", "]")
+    text = text.replace("\\times", "*").replace("\\cdot", "*")
+    text = text.replace("\\div", "/")
+
+    # Normalize fractions: \\frac{a}{b} -> (a)/(b)
+    # Handle repeated nested fractions
+    while "\\frac" in text:
+        frac_match = re.search(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", text)
+        if not frac_match:
+            break
+        text = text[:frac_match.start()] + f"({frac_match.group(1)})/({frac_match.group(2)})" + text[frac_match.end():]
+
+    # Remove extra spaces
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+

@@ -3,10 +3,16 @@
 **RL-Guided Adaptive Multi-Agent Graph-of-Thought Reasoning for Faithful Visual Question Answering**
 
 > BTech Project — Enhancing [SIRI: Toward Top-Down Reasoning (IEEE TMM 2026)](https://doi.org/10.1109/TMM.2026) with adaptive orchestration, structured graph reasoning, and cross-modal faithfulness verification.
+> 
+> 📚 **Technical Documentation**: Detailed specifications, design decisions, and architectural rules are maintained in [`docs/`](docs/README.md).
+> - **[Phase 1: Foundation Technical Specification & Architecture Manual](docs/phase_1_foundation.md)**
 
 ---
 
 ## Table of Contents
+
+- [Phase 1 Documentation (`docs/`)](docs/phase_1_foundation.md)
+
 
 - [1. Problem Statement](#1-problem-statement)
 - [2. Contributions](#2-contributions)
@@ -410,77 +416,98 @@ INPUT (Image I, Question Q)
 
 ```
 BTP2/
-├── README.md                           # This file
-├── requirements.txt                    # All dependencies
-├── .gitignore                          # Ignores personal/
+├── README.md                           # Comprehensive AMGoT-VQA architecture & execution plan
+├── pyproject.toml                      # Package build configuration & metadata
+├── requirements.txt                    # Project dependencies (pinned & conflict-free)
+├── .gitignore                          # Ignores personal/, .venv/, caches, outputs/
 ├── configs/
-│   ├── default.yaml                    # Default hyperparameters
-│   ├── ppo.yaml                        # PPO training config
-│   └── benchmarks/
-│       ├── scienceqa.yaml
-│       ├── okvqa.yaml
-│       ├── vqa_introspect.yaml
-│       └── math.yaml
-├── src/amgot_vqa/
-│   ├── __init__.py
-│   ├── core/
-│   │   ├── types.py                    # All dataclasses from §5
-│   │   └── config.py                   # YAML config loader & schema
-│   ├── backbones/
+│   ├── default.yaml                    # Master default hyperparameters (schema validated)
+│   ├── ppo.yaml                        # PPO RL controller training configuration
+│   └── benchmarks/                     # Benchmark-specific override configurations
+│       ├── scienceqa.yaml              # ScienceQA evaluation config
+│       ├── okvqa.yaml                  # OK-VQA evaluation config
+│       ├── vqa_introspect.yaml         # VQA-Introspect evaluation config
+│       └── math.yaml                   # MATH benchmark evaluation config
+├── docs/                               # Phase specifications & architectural manuals
+│   ├── README.md                       # Documentation index & navigation portal
+│   └── phase_1_foundation.md           # Full Phase 1 technical specification & API manual
+
+├── src/amgot_vqa/                      # Primary package source directory
+│   ├── __init__.py                     # Package entry point
+│   ├── core/                           # Foundation runtime primitives & configuration
+│   │   ├── __init__.py                 # Exports all core dataclasses and config loaders
+│   │   ├── types.py                    # 10 core runtime dataclasses (§5)
+│   │   └── config.py                   # YAML loader, schema validator, and _base_ resolver
+│   ├── datasets/                       # Benchmark data ingestion & scoring
+│   │   ├── __init__.py                 # Exports loaders and scorers
+│   │   ├── loaders.py                  # Loaders for ScienceQA, OK-VQA, VQA-Introspect, MATH
+│   │   └── scorers.py                  # Official evaluation functions (VQA soft score, exact match, choice, symbolic)
+│   ├── utils/                          # Cross-cutting utility modules
+│   │   ├── __init__.py                 # Exports normalization and trace logging
+│   │   ├── text_norm.py                # Text/VQA/LaTeX normalization & soft matching
+│   │   ├── trace_logger.py             # Per-sample atomic JSONL tracer adhering to §17
+│   │   └── experiment.py               # Experiment manager [Phase 2]
+│   ├── backbones/                      # Frozen vision & language models [Phase 2]
 │   │   ├── vlm.py                      # Unified VLM wrapper (BLIP-2/LLaVA/Qwen2-VL)
 │   │   ├── llm.py                      # LLM wrapper (Phi-3/Qwen2.5/OpenAI)
 │   │   └── embedder.py                 # SentenceTransformer wrapper
-│   ├── agents/
+│   ├── agents/                         # Capability-specialized reasoning agents [Phase 3]
 │   │   ├── base.py                     # BaseAgent interface + Evidence schema
-│   │   ├── specialized.py              # 6 role-conditioned agents
-│   │   └── prompts.py                  # All prompt templates
-│   ├── memory/
-│   │   ├── mvkb.py                     # Multi-View Knowledge Base
+│   │   ├── specialized.py              # 6 role-conditioned agents (vis, spa, cnt, sem, com, log)
+│   │   └── prompts.py                  # Structured agent & operator prompt templates
+│   ├── memory/                         # Evidence storage & novelty admission [Phase 3-5]
+│   │   ├── mvkb.py                     # Multi-View Knowledge Base (MVKB)
 │   │   ├── novelty.py                  # Novelty admission gate (D, χ)
-│   │   └── failure_memory.py           # Persistent failure memory
-│   ├── got/
-│   │   ├── graph.py                    # GoT data structure (NetworkX-backed)
-│   │   ├── relation_estimator.py       # Semantic relation classifier
-│   │   ├── propagation.py              # Signed relational propagation
+│   │   └── failure_memory.py           # Persistent failure memory (Fmem)
+│   ├── got/                            # Graph-of-Thought deliberation [Phase 4]
+│   │   ├── graph.py                    # NetworkX-backed GoT data structure
+│   │   ├── relation_estimator.py       # Semantic relation classifier (SUP/CON/REF/IND)
+│   │   ├── propagation.py              # Signed relational belief propagation
 │   │   └── path_selector.py            # Dominant supporting subgraph extraction
-│   ├── verifier/
-│   │   ├── cross_modal.py              # Cross-modal visual judge
+│   ├── verifier/                       # Cross-modal verification [Phase 5]
+│   │   ├── cross_modal.py              # Cross-modal visual grounding judge
 │   │   └── faithfulness.py             # Node & candidate faithfulness (V_u, C_u, F_i)
-│   ├── controller/
-│   │   ├── action_space.py             # Hierarchical action defs + masks
-│   │   ├── state_encoder.py            # Fixed-dim state vector builder
-│   │   ├── policy.py                   # Hierarchical Actor-Critic network
-│   │   ├── progress.py                 # U, Δ, Γ, IG computation
-│   │   ├── reward.py                   # Dense + terminal reward engine
-│   │   └── train_controller.py         # PPO training loop
-│   ├── env/
+│   ├── controller/                     # RL meta-controller [Phase 6-7]
+│   │   ├── action_space.py             # Hierarchical action definitions & valid masks
+│   │   ├── state_encoder.py            # Fixed-dim state vector builder (s_t ∈ ℝ^d)
+│   │   ├── policy.py                   # Hierarchical Actor-Critic policy network
+│   │   ├── progress.py                 # U, Δ, Γ, IG progress indicator computation
+│   │   ├── reward.py                   # Dense & terminal reward engine
+│   │   └── train_controller.py         # PPO controller training loop
+│   ├── env/                            # Reinforcement learning environment [Phase 6]
 │   │   └── amgot_env.py                # Gymnasium-compatible AMGoTEnv
-│   ├── datasets/
-│   │   ├── loaders.py                  # ScienceQA, OK-VQA, VQA-Introspect, MATH
-│   │   └── scorers.py                  # Official scoring functions
-│   ├── pipeline/
-│   │   ├── initialize.py               # Stage A
-│   │   ├── grounding.py                # Stage E
-│   │   ├── reasoning_step.py           # Stage D action execution
-│   │   ├── terminal.py                 # Stage M terminal decision
-│   │   └── provenance.py               # Stage N explanation generator
-│   └── utils/
-│       ├── trace_logger.py             # Per-sample JSONL tracer
-│       ├── text_norm.py                # Answer normalization
-│       └── experiment.py               # Experiment manager
-├── tests/
-│   ├── test_got.py                     # GoT propagation unit tests
-│   ├── test_novelty.py                 # Novelty gate tests
-│   ├── test_verifier.py                # Verifier & failure memory tests
-│   ├── test_action_mask.py             # Action masking at t=0
-│   ├── test_state_encoder.py           # Fixed-dim output verification
-│   └── test_env_smoke.py              # Random-valid policy smoke test
-├── scripts/
+│   └── pipeline/                       # End-to-end execution pipeline [Phase 6]
+│       ├── initialize.py               # Stage A multimodal initialization
+│       ├── grounding.py                # Stage E evidence grounding
+│       ├── reasoning_step.py           # Stage D action dispatcher
+│       ├── terminal.py                 # Stage M log-space belief-faithfulness decision
+│       └── provenance.py               # Stage N provenance explanation generator
+├── core/                               # Root convenience forwarding wrapper for amgot_vqa.core
+│   ├── __init__.py
+│   ├── types.py
+│   └── config.py
+├── datasets/                           # Root convenience forwarding wrapper for amgot_vqa.datasets
+│   ├── __init__.py
+│   ├── loaders.py
+│   └── scorers.py
+├── utils/                              # Root convenience forwarding wrapper for amgot_vqa.utils
+│   ├── __init__.py
+│   ├── text_norm.py
+│   └── trace_logger.py
+├── tests/                              # Unit & integration test suites
+│   ├── test_phase1.py                  # Phase 1 Foundation test suite (31 unit tests)
+│   ├── test_got.py                     # GoT propagation unit tests [Phase 4]
+│   ├── test_novelty.py                 # Novelty gate tests [Phase 4]
+│   ├── test_verifier.py                # Verifier & failure memory tests [Phase 5]
+│   ├── test_action_mask.py             # Action masking at t=0 [Phase 6]
+│   ├── test_state_encoder.py           # Fixed-dim output verification [Phase 6]
+│   └── test_env_smoke.py               # Random-valid policy smoke test [Phase 6]
+├── scripts/                            # Experiment and evaluation scripts [Phases 2 & 8]
 │   ├── run_baseline.py                 # Frozen-backbone baseline
 │   ├── run_eval.py                     # Full evaluation across benchmarks
 │   ├── run_ablations.py                # Automated ablation runner
-│   └── generate_tables.py             # Auto-generate paper tables from traces
-└── personal/                           # [gitignored] Reference materials
+│   └── generate_tables.py              # Auto-generate paper tables from traces
+└── personal/                           # [gitignored] Reference papers, notes & legacy notebook
 ```
 
 ---
@@ -578,18 +605,21 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 
 ## 12. Phased Implementation Plan
 
-### Phase 1: Foundation (Dataset + Types + Config)
-**Deliverable:** Loadable datasets, all runtime dataclasses, YAML config, trace logger
+### Phase 1: Foundation (Dataset + Types + Config) — ✅ Completed
+**Deliverable:** Loadable datasets, all runtime dataclasses, YAML config, trace logger, and 31/31 unit tests passing.  
+> 📖 Detailed Technical Specification: [`docs/phase_1_foundation.md`](docs/phase_1_foundation.md)
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Define all 10 runtime dataclasses | `core/types.py` | Each class instantiable with default/test values |
-| YAML config loader with schema validation | `core/config.py` | Loads `configs/default.yaml`, rejects invalid keys |
-| Dataset loaders for ScienceQA, OK-VQA, VQA-Introspect, MATH | `datasets/loaders.py` | Each returns `List[Sample]`; 100+ samples loadable |
-| Official scoring functions | `datasets/scorers.py` | VQA soft score, exact match, choice accuracy, symbolic equiv. |
-| Per-sample JSONL trace logger | `utils/trace_logger.py` | Writes valid JSONL; schema matches §17 |
-| Answer normalization | `utils/text_norm.py` | Ported from notebook `normalize_answer` + extended |
-| `requirements.txt` | root | `pip install -r requirements.txt` succeeds |
+
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Define all 10 runtime dataclasses | `core/types.py` (`src/amgot_vqa/core/types.py`) | Each class instantiable with default/test values | ✅ Complete |
+| YAML config loader with schema validation | `core/config.py` (`src/amgot_vqa/core/config.py`) | Loads `configs/default.yaml`, rejects invalid keys | ✅ Complete |
+| Dataset loaders for ScienceQA, OK-VQA, VQA-Introspect, MATH | `datasets/loaders.py` (`src/amgot_vqa/datasets/loaders.py`) | Each returns `List[Sample]`; 100+ samples loadable | ✅ Complete |
+| Official scoring functions | `datasets/scorers.py` (`src/amgot_vqa/datasets/scorers.py`) | VQA soft score, exact match, choice accuracy, symbolic equiv. | ✅ Complete |
+| Per-sample JSONL trace logger | `utils/trace_logger.py` (`src/amgot_vqa/utils/trace_logger.py`) | Writes valid JSONL; schema matches §17 | ✅ Complete |
+| Answer normalization | `utils/text_norm.py` (`src/amgot_vqa/utils/text_norm.py`) | Ported from notebook `normalize_answer` + extended | ✅ Complete |
+| `requirements.txt` | root | `pip install -r requirements.txt` succeeds | ✅ Complete |
+
 
 ### Phase 2: Backbone Wrappers + Frozen Baseline
 **Deliverable:** Working VLM/LLM/embedder, frozen-backbone baseline accuracy on all datasets
@@ -836,6 +866,9 @@ cp configs/default.yaml configs/my_experiment.yaml
 
 ### Running
 ```bash
+# Phase 1: Run Foundation unit tests (31 tests)
+pytest tests/test_phase1.py -v
+
 # Phase 2: Frozen baseline
 python scripts/run_baseline.py --config configs/default.yaml
 
