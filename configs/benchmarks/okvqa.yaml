@@ -1,0 +1,11 @@
+# OK-VQA Benchmark Configuration
+_base_: "../default.yaml"
+
+dataset:
+  name: "okvqa"
+  split: "val"
+  max_samples: 100
+  data_dir: "data/okvqa"
+
+reasoning:
+  K: 5

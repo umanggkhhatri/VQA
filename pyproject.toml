@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amgot-vqa"
+version = "0.1.0"
+description = "RL-Guided Adaptive Multi-Agent Graph-of-Thought Reasoning for Faithful Visual Question Answering"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24.0,<3.0.0",
+    "scipy>=1.10.0",
+    "networkx>=3.0",
+    "sympy>=1.12",
+    "Pillow>=9.5.0",
+    "tqdm>=4.65.0",
+    "rich>=13.0.0",
+    "PyYAML>=6.0.1",
+    "pydantic>=2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

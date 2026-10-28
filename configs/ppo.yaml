@@ -1,0 +1,15 @@
+# PPO Training Configuration for AMGoT-VQA RL Meta-Controller
+_base_: "default.yaml"
+
+ppo:
+  lr_actor: 0.0003
+  lr_critic: 0.001
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_eps: 0.2
+  entropy_coeff: 0.01
+  vf_coeff: 0.5
+  max_grad_norm: 0.5
+  batch_size: 32
+  ppo_epochs: 4
+  max_episodes: 1000

@@ -1,0 +1,11 @@
+# VQA-Introspect Benchmark Configuration
+_base_: "../default.yaml"
+
+dataset:
+  name: "vqa_introspect"
+  split: "val"
+  max_samples: 100
+  data_dir: "data/vqa_introspect"
+
+reasoning:
+  K: 5

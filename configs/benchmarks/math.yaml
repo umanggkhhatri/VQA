@@ -1,0 +1,11 @@
+# MATH Benchmark Configuration
+_base_: "../default.yaml"
+
+dataset:
+  name: "math"
+  split: "test"
+  max_samples: 100
+  data_dir: "data/math"
+
+reasoning:
+  K: 5

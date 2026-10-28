@@ -1,0 +1,11 @@
+# ScienceQA Benchmark Configuration
+_base_: "../default.yaml"
+
+dataset:
+  name: "scienceqa"
+  split: "test"
+  max_samples: 100
+  data_dir: "data/scienceqa"
+
+reasoning:
+  K: 4  # multiple-choice provided
