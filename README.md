@@ -18,6 +18,8 @@
 - [2. Contributions](#2-contributions)
 - [3. Base Paper & Legacy Codebase](#3-base-paper--legacy-codebase)
 - [4. System Architecture](#4-system-architecture)
+  - [4.1 RL Meta-Controller MDP Decision Loop](#41-rl-meta-controller-mdp-decision-loop)
+  - [4.2 Graph-of-Thought (GoT) Structure & Propagation Graph](#42-graph-of-thought-got-structure--propagation-graph)
 - [5. Core Runtime Objects](#5-core-runtime-objects)
 - [6. Stage-by-Stage Design Specification](#6-stage-by-stage-design-specification)
 - [7. Project Structure](#7-project-structure)
@@ -208,6 +210,97 @@ INPUT (Image I, Question Q)
 │  STAGE N: Provenance Explanation (JSON Trace)                   │
 │  Actions → Issues → Evidence → GoT Path → Faithfulness          │
 └─────────────────────────────────────────────────────────────────┘
+```
+
+### 4.1 RL Meta-Controller MDP Decision Loop
+
+The diagram below details the closed-loop Markov Decision Process (MDP) wherein the hierarchical RL Meta-Controller ($\pi_\theta$) observes the multi-modal reasoning state $s_t$, selects factorized actions with valid-target masking, drives evidence acquisition, updates the Graph-of-Thought, and receives dense reliability rewards:
+
+```mermaid
+flowchart TD
+    subgraph Agent ["RL Meta-Controller Policy π_θ(o_t, z_t | s_t)"]
+        StateIn["State Vector s_t in ℝ^d"] --> PolicyNet["Hierarchical Actor-Critic Policy Network"]
+        PolicyNet --> OpHead["Operation Head P(o_t | s_t)<br/>Operations: Invoke, Expand, Compare, Revise, Verify, Stop"]
+        PolicyNet --> TargetHead["Target Head P(z_t | s_t, o_t)<br/>Targets: Agents, Nodes, Candidate Pairs, Null"]
+        Mask["Action Mask M_t(s_t)<br/>Filters invalid targets per operation"] -.-> TargetHead
+        OpHead --> Action["Hierarchical Action a_t = (o_t, z_t)"]
+        TargetHead --> Action
+    end
+
+    subgraph Environment ["AMGoT-VQA Sequential Reasoning Environment (AMGoTEnv)"]
+        Action --> Dispatcher["Stage D: Action Dispatcher"]
+        
+        Dispatcher -->|"o_t = Invoke"| Specialists["Stage C: 6 Specialized Agents<br/>A_vis, A_spa, A_cnt, A_sem, A_com, A_log"]
+        Dispatcher -->|"o_t in {Expand, Compare, Revise}"| GraphOps["Graph Operators<br/>f_expand, f_compare, f_revise"]
+        Dispatcher -->|"o_t = Verify"| TargetVer["Targeted Node Verifier<br/>f_actver(z_t)"]
+        Dispatcher -->|"o_t = Stop"| Term["Stage M: Terminal Decision<br/>y* = argmax [log p + η log F]"]
+        
+        Specialists --> Evidence["Raw Evidence E_{t+1}"]
+        GraphOps --> Evidence
+        TargetVer --> Evidence
+        
+        Evidence --> Grounding["Stage E: Evidence Grounding & MVKB<br/>Construct KnowledgeTuple K_{t+1}"]
+        Grounding --> NoveltyGate["Stage F: Novelty Gate (D, χ)<br/>D = max cos(e_issue, e_r), χ in {0, 1}"]
+        
+        NoveltyGate -->|"χ = 1 (Admit to Graph)"| GoT["Stage G: Graph-of-Thought (G_{t+1})<br/>Create GoTNode & GoTEdge with signed weights"]
+        NoveltyGate -->|"χ = 0 (Reject Redundancy)"| FailMem["Stage K: Failure Memory (Fmem)<br/>Record Redundant Step"]
+        
+        GoT --> Propagation["Stage H: Relational Belief Propagation<br/>φ̃_u = logit(φ_u) + Σ w_vu · m_v<br/>Updated beliefs p_{t+1} = Softmax(logits)"]
+        
+        Propagation --> Progress["Stage I: Progress & Uncertainty<br/>Entropy U, Top-2 Margin Δ, Shift Γ, IG = U_t - U_{t+1}"]
+        Propagation --> Verifier["Stage J: Cross-Modal Faithfulness Verifier<br/>Visual Support V_u, Contradiction C_u<br/>Node Faithfulness F_u = clip(V_u - λ_c·C_u, 0, 1)"]
+        
+        Verifier -->|"F_u < τ_f (Hallucination Detected)"| FailMem
+        
+        Progress --> StateEnc["Stage L: State Encoder<br/>Assemble next observation s_{t+1} in ℝ^d"]
+        Verifier --> StateEnc
+        GoT --> StateEnc
+        FailMem --> StateEnc
+        
+        Progress --> RewardEngine["Stage O: Dense Reward Engine<br/>r_t = λ_ig·IG + λ_f·ΔF + λ_r·Δφ̃ - c(a_t) - penalties"]
+        Verifier --> RewardEngine
+    end
+
+    StateEnc -->|"Next State s_{t+1}"| StateIn
+    RewardEngine -->|"Dense Reward r_t"| PolicyNet
+```
+
+### 4.2 Graph-of-Thought (GoT) Structure & Propagation Graph
+
+The diagram below illustrates the dynamic reasoning graph ($G_t = (\mathcal{V}_t, \mathcal{E}_t)$) upon which the RL controller acts. Nodes represent candidate hypotheses and grounded visual/semantic claims; edges represent typed, signed relationships (`SUP`, `CON`, `REF`) that drive candidate belief refinement:
+
+```mermaid
+flowchart TD
+    subgraph Candidates ["Candidate Answer Hypotheses (Y, p_t)"]
+        Cand1["Candidate y_1: Red-tailed Hawk<br/>Belief p_t(y_1) = 0.72 | Faithfulness F_1 = 0.88"]
+        Cand2["Candidate y_2: Barn Owl<br/>Belief p_t(y_2) = 0.28 | Faithfulness F_2 = 0.15"]
+    end
+
+    subgraph GoT ["Dynamic Reasoning Graph G_t = (V_t, E_t)"]
+        Node1["Node u_1 (A_vis): Curved sharp raptor beak<br/>Local Support φ_1 = 0.90 | Propagated Reliability φ̃_1 = 0.88"]
+        Node2["Node u_2 (A_spa): Perched in bright daylight on high open branch<br/>Local Support φ_2 = 0.85 | Propagated Reliability φ̃_2 = 0.82"]
+        Node3["Node u_3 (A_vis): Barred wing feathers with reddish-brown tail<br/>Local Support φ_3 = 0.80 | Propagated Reliability φ̃_3 = 0.79"]
+        Node4["Node u_4 (A_com): Nocturnal hunting behavior<br/>Local Support φ_4 = 0.20 | Propagated Reliability φ̃_4 = 0.12"]
+        
+        Node3 -->|"REF (+λ_r = +0.5): Refines beak/species plumage"| Node1
+        Node1 -->|"SUP (+1.0): Strong morphological support"| Cand1
+        Node2 -->|"SUP (+1.0): Daytime perch supports diurnal raptor"| Cand1
+        Node2 -->|"CON (-1.0): Daytime perch contradicts nocturnal owl"| Cand2
+        Node4 -->|"SUP (+1.0): Trait aligns with owl hypothesis"| Cand2
+    end
+
+    subgraph VerifierEngine ["Cross-Modal Verifier (Stage J) Feedback"]
+        V_score["Visual Support V_u: Evaluated against image pixels"]
+        C_score["Visual Contradiction C_u: Inconsistency with image pixels"]
+        F_score["Faithfulness: F_u = clip(V_u - λ_c · C_u, 0, 1)"]
+        
+        V_score --> F_score
+        C_score --> F_score
+    end
+
+    Node1 -.->|"Verified Grounding (V_1 = 0.92, C_1 = 0.04)"| V_score
+    Node4 -.->|"Contradiction Detected: Daylight contradicts nocturnal trait"| C_score
+    F_score -.->|"Provides Candidate Faithfulness F_i"| Candidates
 ```
 
 ---
