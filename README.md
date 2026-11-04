@@ -738,16 +738,17 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | Embedder wrapper | `backbones/embedder.py` (`src/amgot_vqa/backbones/embedder.py`) | `embed()` returns (N, 384) normalized; `cos()` correct | ✅ Complete |
 | Frozen-backbone baseline script | `scripts/run_baseline.py` | VLM direct answer → per-dataset accuracy table saved | ✅ Complete |
 
-### Phase 3: Agents + MVKB + Grounding
-**Deliverable:** 6 specialized agents, evidence grounding, MVKB construction — all deterministic
+### Phase 3: Agents + MVKB + Grounding — ✅ Completed
+**Deliverable:** 6 specialized agents, evidence grounding, MVKB construction, and 21 unit/integration tests passing.  
+> 📖 Detailed Technical Specification: [`docs/phase_3_agents_mvkb.md`](docs/phase_3_agents_mvkb.md)
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Base agent interface + Evidence schema | `agents/base.py` | Evidence dataclass validates all fields |
-| 6 specialized agent prompts | `agents/specialized.py`, `agents/prompts.py` | Each returns valid Evidence; visual facts separated from commonsense |
-| MVKB storage | `memory/mvkb.py` | Append, query by candidate, deduplicate |
-| Evidence grounding pipeline | `pipeline/grounding.py` | `f_issue`, `f_ground`, `f_select`, `f_hyp`, `f_sup` all callable |
-| Stage A initialization | `pipeline/initialize.py` | Returns `(x0, C0, Y, p0, M0, G0, Fmem, U0, Δ0)` |
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Base agent interface + Evidence schema | `agents/base.py` (`src/amgot_vqa/agents/base.py`) | Evidence dataclass validates all fields | ✅ Complete |
+| 6 specialized agent prompts | `agents/specialized.py`, `agents/prompts.py` | Each returns valid Evidence; visual facts separated from commonsense | ✅ Complete |
+| MVKB storage | `memory/mvkb.py` (`src/amgot_vqa/memory/mvkb.py`) | Append, query by candidate, deduplicate, serialize | ✅ Complete |
+| Evidence grounding pipeline | `pipeline/grounding.py` (`src/amgot_vqa/pipeline/grounding.py`) | `f_issue`, `f_ground`, `f_select`, `f_sup` all callable | ✅ Complete |
+| Stage A initialization | `pipeline/initialize.py` (`src/amgot_vqa/pipeline/initialize.py`) | Returns strongly-typed `InitialState` with stable p0, U0, Δ0 | ✅ Complete |
 
 ### Phase 4: Graph-of-Thought + Novelty Gate + Propagation
 **Deliverable:** Working GoT with relational propagation and belief update

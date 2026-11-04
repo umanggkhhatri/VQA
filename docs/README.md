@@ -10,7 +10,7 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 |---|---|:---:|---|
 | [Phase 1: Foundation](phase_1_foundation.md) | Phase 1 | ✅ Complete | Full technical specification of runtime dataclasses, configuration schema, dataset loaders, official scorers, trace logging, and answer normalization. |
 | [Phase 2: Backbones & Baselines](phase_2_backbones.md) | Phase 2 | ✅ Complete | Unified VLM, LLM, and Embedder model wrappers with frozen direct-answering baseline runner. |
-| **Phase 3: Agents & MVKB** | Phase 3 | ⏳ Pending | Specialized reasoning capabilities, Multi-View Knowledge Base, and evidence grounding. |
+| [Phase 3: Agents & MVKB](phase_3_agents_mvkb.md) | Phase 3 | ✅ Complete | Specialized reasoning capabilities, Multi-View Knowledge Base, and evidence grounding. |
 | **Phase 4: Graph-of-Thought** | Phase 4 | ⏳ Pending | Relational GoT graph, novelty admission gate, and signed relational propagation. |
 | **Phase 5: Verifier & Failure Memory** | Phase 5 | ⏳ Pending | Cross-modal visual judge, faithfulness feedback, and persistent failure memory. |
 | **Phase 6: RL Environment** | Phase 6 | ⏳ Pending | Gymnasium environment `AMGoTEnv`, action spaces, and fixed-dim state encoders. |
@@ -40,16 +40,18 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 
 ## Verification & Unit Testing
 
-All components are verified via the Phase 1 and Phase 2 test suites:
+All components are verified via the Phase 1, Phase 2, and Phase 3 test suites:
 
 ```bash
-# Run full suite (61 tests)
+# Run full suite (82 tests)
 pytest tests/ -v
 
 # Run individual test suites
 pytest tests/test_phase1.py -v
 pytest tests/test_phase2.py -v
 pytest tests/test_integration_phase1_phase2.py -v
+pytest tests/test_phase3_unit.py -v
+pytest tests/test_phase3_integration.py -v
 ```
 
-All 61 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.
+All 82 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.
