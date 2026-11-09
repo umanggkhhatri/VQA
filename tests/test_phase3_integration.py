@@ -261,3 +261,4 @@ class TestPhase3EndToEndIntegration:
 
         captured = capsys.readouterr()
         assert "PHASE 3 END-TO-END DIAGNOSTIC REPORT" in captured.out
+

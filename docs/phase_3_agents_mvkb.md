@@ -86,3 +86,4 @@ pytest tests/test_phase3_unit.py -v
 pytest tests/test_phase3_integration.py -v -s
 ```
 Total project test suite: **82 passed** across Phase 1, Phase 2, and Phase 3.
+

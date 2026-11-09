@@ -132,3 +132,4 @@ class MVKB:
         raw_list = data.get("records", [])
         records = [KnowledgeTuple(**item) for item in raw_list]
         return cls(records=records)
+

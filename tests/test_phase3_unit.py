@@ -456,3 +456,4 @@ class TestMVKBStorage:
 
         mvkb.clear()
         assert len(mvkb) == 0
+

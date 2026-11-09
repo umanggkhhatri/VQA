@@ -229,3 +229,4 @@ def extract_json_or_fallback(
         "confidence": confidence,
         "raw_output": raw_text,
     }
+

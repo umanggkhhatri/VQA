@@ -59,3 +59,4 @@ class BaseAgent(ABC):
     ) -> Evidence:
         """Enables callable execution syntax: agent(image, question)."""
         return self.act(image, question, candidates=candidates, context=context, round_num=round_num)
+

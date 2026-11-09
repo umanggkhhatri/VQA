@@ -1,0 +1,52 @@
+{
+  "timestamp": "2026-11-05 09:54:20",
+  "config_path": "configs/default.yaml",
+  "config_hash": "431266640859b1be",
+  "sample_ratio": 0.2,
+  "random_seed": 42,
+  "vlm_model": "blip2_3b",
+  "llm_model": "Qwen/Qwen2.5-3B-Instruct",
+  "is_mock": true,
+  "datasets": {
+    "scienceqa": {
+      "total_available": 100,
+      "sampled_count": 20,
+      "sample_ratio": 0.2,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline_20pct/traces/scienceqa_baseline_20pct.jsonl"
+    },
+    "okvqa": {
+      "total_available": 100,
+      "sampled_count": 20,
+      "sample_ratio": 0.2,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline_20pct/traces/okvqa_baseline_20pct.jsonl"
+    },
+    "vqa_introspect": {
+      "total_available": 100,
+      "sampled_count": 20,
+      "sample_ratio": 0.2,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline_20pct/traces/vqa_introspect_baseline_20pct.jsonl"
+    },
+    "math": {
+      "total_available": 100,
+      "sampled_count": 20,
+      "sample_ratio": 0.2,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.32,
+      "avg_latency_sec": 0.016,
+      "trace_file": "results/baseline_20pct/traces/math_baseline_20pct.jsonl"
+    }
+  }
+}
