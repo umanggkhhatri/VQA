@@ -115,6 +115,10 @@ class ReasoningGraph:
         """Returns all GoT nodes."""
         return list(self._nodes.values())
 
+    def get_all_nodes(self) -> List[GoTNode]:
+        """Alias for nodes(). Returns all GoT nodes in the graph."""
+        return self.nodes()
+
     def edges(self) -> List[GoTEdge]:
         """Returns all GoT edges."""
         return list(self._edges.values())
@@ -208,3 +212,4 @@ class ReasoningGraph:
 
 # Convenience alias
 GoTGraph = ReasoningGraph
+

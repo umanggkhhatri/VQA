@@ -246,3 +246,4 @@ class TestGraphOfThought:
         assert restored.num_nodes() == 2
         assert restored.num_edges() == 1
         assert restored.get_edge("n1", "n2").relation == "SUP"
+

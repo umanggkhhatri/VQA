@@ -120,3 +120,4 @@ def extract_all_supporting_paths(
         c: extract_supporting_path(graph, c, tau_path=tau_path)
         for c in candidates
     }
+

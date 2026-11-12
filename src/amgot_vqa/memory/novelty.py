@@ -140,3 +140,4 @@ class NoveltyGate:
 
     def __len__(self) -> int:
         return len(self.issue_history)
+

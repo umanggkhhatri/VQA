@@ -134,3 +134,4 @@ class TestNoveltyGate:
         res = gate.evaluate("Issue 3", "Question 3")
         d = res.to_dict()
         assert "D" in d and "chi" in d and "relevance" in d and "is_admitted" in d
+

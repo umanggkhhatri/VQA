@@ -526,7 +526,8 @@ BTP2/
 │   ├── phase_1_foundation.md           # Full Phase 1 technical specification & API manual
 │   ├── phase_2_backbones.md            # Full Phase 2 technical specification & API manual
 │   ├── phase_3_agents_mvkb.md          # Full Phase 3 technical specification & API manual
-│   └── phase_4_got_propagation.md      # Full Phase 4 technical specification & API manual
+│   ├── phase_4_got_propagation.md      # Full Phase 4 technical specification & API manual
+│   └── phase_5_verifier_failure_memory.md # Full Phase 5 technical specification & API manual
 ├── src/amgot_vqa/                      # Primary package source directory
 │   ├── __init__.py                     # Package entry point
 │   ├── core/                           # Foundation runtime primitives & configuration
@@ -765,15 +766,16 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | Path selector | `got/path_selector.py` (`src/amgot_vqa/got/path_selector.py`) | Extracts dominant supporting subgraph per candidate | ✅ Complete |
 | **Unit tests: `test_got.py`, `test_novelty.py`, `test_integration_phase4.py`** | `tests/` | All 12 cases from §15 that apply + full integration | ✅ Complete |
 
-### Phase 5: Cross-Modal Verifier + Failure Memory
-**Deliverable:** Systematic verification that feeds back into state
+### Phase 5: Cross-Modal Verifier + Failure Memory — ✅ Completed
+**Deliverable:** Systematic verification that feeds back into state, and 17 unit/integration tests passing.  
+> 📖 Detailed Technical Specification: [`docs/phase_5_verifier_failure_memory.md`](docs/phase_5_verifier_failure_memory.md)
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Cross-modal visual judge | `verifier/cross_modal.py` | `V_u, C_u` computed per node |
-| Node + candidate faithfulness | `verifier/faithfulness.py` | `F_u, F_i ∈ [0, 1]`; failure descriptors emitted |
-| Persistent failure memory | `memory/failure_memory.py` | Records only on χ=0 or non-empty failures |
-| **Unit tests: `test_verifier.py`** | `tests/` | Empty path → fallback; successful action → no failure record |
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Cross-modal visual judge | `verifier/cross_modal.py` (`src/amgot_vqa/verifier/cross_modal.py`) | `V_u, C_u` computed per node; text-only protection | ✅ Complete |
+| Node + candidate faithfulness | `verifier/faithfulness.py` (`src/amgot_vqa/verifier/faithfulness.py`) | `F_u, F_i ∈ [0, 1]`; failure descriptors emitted | ✅ Complete |
+| Persistent failure memory | `memory/failure_memory.py` (`src/amgot_vqa/memory/failure_memory.py`) | Records only on χ=0 or non-empty failures | ✅ Complete |
+| **Unit & Integration tests: `test_verifier.py`, `test_integration_phase5.py`** | `tests/` | Empty path → fallback; successful action → no failure record | ✅ Complete |
 
 ### Phase 6: RL Environment + State Encoder + Action Space
 **Deliverable:** Complete `AMGoTEnv` passable with random-valid and heuristic policies
