@@ -1,15 +1,21 @@
-"""Pipeline execution modules for AMGoT-VQA."""
+"""Pipeline modules for AMGoT-VQA."""
 
-from .initialize import initialize_deliberation, initialize_state, softmax_stable, compute_entropy_and_margin
-from .grounding import f_issue, f_ground, f_select, f_sup
+from .grounding import f_ground, f_issue, f_select, f_sup
+from .initialize import InitialState, initialize_deliberation
+from .provenance import ProvenanceExplanation, ProvenanceGenerator
+from .reasoning_step import ReasoningStepDispatcher
+from .terminal import TerminalDecision, make_terminal_decision
 
 __all__ = [
-    "initialize_deliberation",
-    "initialize_state",
-    "softmax_stable",
-    "compute_entropy_and_margin",
-    "f_issue",
     "f_ground",
+    "f_issue",
     "f_select",
     "f_sup",
+    "initialize_deliberation",
+    "InitialState",
+    "ReasoningStepDispatcher",
+    "make_terminal_decision",
+    "TerminalDecision",
+    "ProvenanceGenerator",
+    "ProvenanceExplanation",
 ]

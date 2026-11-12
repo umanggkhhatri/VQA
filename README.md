@@ -777,13 +777,14 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | Persistent failure memory | `memory/failure_memory.py` (`src/amgot_vqa/memory/failure_memory.py`) | Records only on χ=0 or non-empty failures | ✅ Complete |
 | **Unit & Integration tests: `test_verifier.py`, `test_integration_phase5.py`** | `tests/` | Empty path → fallback; successful action → no failure record | ✅ Complete |
 
-### Phase 6: RL Environment + State Encoder + Action Space
-**Deliverable:** Complete `AMGoTEnv` passable with random-valid and heuristic policies
+### Phase 6: RL Environment + State Encoder + Action Space — ✅ Completed
+**Deliverable:** Complete `AMGoTEnv` passable with random-valid and heuristic policies, fixed 128-D state encoder, dynamic action masking, log-space terminal fusion, provenance generator, and 25 unit/integration tests passing (143/143 total).  
+> 📖 Detailed Technical Specification: [`docs/phase_6_rl_env.md`](docs/phase_6_rl_env.md)
 
 | Task | Module | Acceptance Criteria |
 |---|---|---|
 | Action space + masking | `controller/action_space.py` | t=0 masks node actions; valid mask always non-empty |
-| Fixed-dim state encoder | `controller/state_encoder.py` | Output is `ℝ^d` tensor; handles empty GoT/failures |
+| Fixed-dim state encoder | `controller/state_encoder.py` | Output is `ℝ^128` vector; handles empty GoT/failures without NaNs |
 | Progress computation | `controller/progress.py` | `U, Δ, Γ, IG` correct; IG computed after update |
 | AMGoTEnv | `env/amgot_env.py` | `reset()` → state + mask; `step()` → state, reward, done, info |
 | Reasoning step dispatcher | `pipeline/reasoning_step.py` | Dispatches all 6 operation types correctly |
@@ -791,6 +792,7 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | Provenance generator | `pipeline/provenance.py` | Returns valid JSON matching §17 schema |
 | **Smoke test: random-valid policy** | `tests/test_env_smoke.py` | 10 episodes complete without crash; budget never negative |
 | **Smoke test: heuristic policy** | `tests/test_env_smoke.py` | Fixed invoke→expand→verify→stop sequence runs |
+| **Cross-phase integration test** | `tests/test_integration_phase6.py` | End-to-end multi-round run with §17 schema validation |
 
 ### Phase 7: Reward Function + PPO Training
 **Deliverable:** Trained hierarchical policy with training curves

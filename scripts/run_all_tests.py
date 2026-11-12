@@ -70,6 +70,15 @@ TEST_SUITES = [
         "files": ["tests/test_verifier.py"],
     },
     {
+        "phase": "Phase 6",
+        "name": "RL Environment, State Encoder, Action Masking & Terminal Reasoning",
+        "files": [
+            "tests/test_action_mask.py",
+            "tests/test_state_encoder.py",
+            "tests/test_env_smoke.py",
+        ],
+    },
+    {
         "phase": "Integration",
         "name": "Cross-Phase End-to-End Reasoning Integration",
         "files": [
@@ -77,6 +86,7 @@ TEST_SUITES = [
             "tests/test_phase3_integration.py",
             "tests/test_integration_phase4.py",
             "tests/test_integration_phase5.py",
+            "tests/test_integration_phase6.py",
         ],
     },
 ]

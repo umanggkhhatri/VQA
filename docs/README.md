@@ -13,7 +13,7 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 | [Phase 3: Agents & MVKB](phase_3_agents_mvkb.md) | Phase 3 | ✅ Complete | Specialized reasoning capabilities, Multi-View Knowledge Base, and evidence grounding. |
 | [Phase 4: Graph-of-Thought](phase_4_got_propagation.md) | Phase 4 | ✅ Complete | Relational GoT graph, novelty admission gate, logit-space signed relational propagation, and dominant supporting subgraph extraction. |
 | [Phase 5: Verifier & Failure Memory](phase_5_verifier_failure_memory.md) | Phase 5 | ✅ Complete | Cross-modal visual judge, faithfulness feedback, candidate faithfulness fusion, and persistent failure memory. |
-| **Phase 6: RL Environment** | Phase 6 | ⏳ Pending | Gymnasium environment `AMGoTEnv`, action spaces, and fixed-dim state encoders. |
+| [Phase 6: RL Environment](phase_6_rl_env.md) | Phase 6 | ✅ Complete | Gymnasium environment `AMGoTEnv`, factorized action space, dynamic action masking, 128-D state encoder, terminal log-space fusion, and provenance generator. |
 | **Phase 7: Policy & PPO Training** | Phase 7 | ⏳ Pending | Dense reward engine, Actor-Critic policy, and PPO training loop. |
 | **Phase 8: Evaluation & Ablations** | Phase 8 | ⏳ Pending | Full benchmark evaluations, 10 ablation studies, and paper table generators. |
 
@@ -54,14 +54,21 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 * **Node & Candidate Faithfulness:** Evaluates $F_u = \text{clip}(V_u - \lambda_c C_u, 0, 1)$, emits failure descriptors below $\tau_f$, and fuses candidate faithfulness $F_i$ with safe empty-path fallback $\to$ [phase_5_verifier_failure_memory.md#22-node-faithfulness-f_u-and-failure-detection](phase_5_verifier_failure_memory.md#22-node-faithfulness-f_u-and-failure-detection).
 * **Persistent Failure Memory ($F_{\text{mem}}$):** Enforces selective update invariant ($\chi=0$ or verification failures) to store undesirable reasoning without polluting history $\to$ [phase_5_verifier_failure_memory.md#24-persistent-failure-memory-selective-update-invariant-15-case-9](phase_5_verifier_failure_memory.md#24-persistent-failure-memory-selective-update-invariant-15-case-9).
 
+### Phase 6 Deliverables
+* **Factorized Action Space & Dynamic Masking:** 47 discrete actions with strict $t=0$ masking and budget exhaustion handling $\to$ [phase_6_rl_env.md#23-factorized-action-space--dynamic-masking-stage-b](phase_6_rl_env.md#23-factorized-action-space--dynamic-masking-stage-b).
+* **Deliberation Progress Indicators:** Normalized entropy $U_t$, margin $\Delta_t$, total variation shift $\Gamma_t$, and information gain $IG_t$ $\to$ [phase_6_rl_env.md#21-deliberation-progress-indicators-stage-d--i](phase_6_rl_env.md#21-deliberation-progress-indicators-stage-d--i).
+* **Fixed-Dimensional State Observation ($s_t \in \mathbb{R}^{128}$):** Fixed-dim neural observation vector assembling multimodal features, beliefs, progress, graph summary, faithfulness, and failure memory without NaNs $\to$ [phase_6_rl_env.md#22-fixed-dimensional-state-observation-vector-s_t-in-mathbbr128-stage-l](phase_6_rl_env.md#22-fixed-dimensional-state-observation-vector-s_t-in-mathbbr128-stage-l).
+* **Gymnasium-Compatible Deliberation Environment (`AMGoTEnv`):** Closed-loop deliberation MDP with dense multi-component reward decomposition $\to$ [phase_6_rl_env.md#24-dense-multi-component-reward-engine](phase_6_rl_env.md#24-dense-multi-component-reward-engine).
+* **Terminal Decision & Provenance Explanation:** Log-space belief-faithfulness fusion ($y^*$) and §17 structured JSON explanation generator $\to$ [phase_6_rl_env.md#25-stage-m-log-space-belief-faithfulness-fusion](phase_6_rl_env.md#25-stage-m-log-space-belief-faithfulness-fusion).
+
 ---
 
 ## Verification & Unit Testing
 
-All components are verified via the Phase 1, Phase 2, Phase 3, Phase 4, and Phase 5 test suites:
+All components are verified via the Phase 1 through Phase 6 test suites:
 
 ```bash
-# Run full suite (118 tests)
+# Run full suite (143 tests)
 ./run_tests.sh all
 # or
 PYTHONPATH=.:src pytest tests/ -v
@@ -72,7 +79,8 @@ pytest tests/test_phase2.py -v
 pytest tests/test_phase3_unit.py -v
 pytest tests/test_got.py tests/test_novelty.py -v
 pytest tests/test_verifier.py -v
-pytest tests/test_integration_phase1_phase2.py tests/test_phase3_integration.py tests/test_integration_phase4.py tests/test_integration_phase5.py -v
+pytest tests/test_action_mask.py tests/test_state_encoder.py tests/test_env_smoke.py -v
+pytest tests/test_integration_phase6.py -v
 ```
 
-All 118 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.
+All 143 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.
