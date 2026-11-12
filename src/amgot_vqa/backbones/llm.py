@@ -165,22 +165,36 @@ class LLMClient:
                 import torch
 
                 messages = [{"role": "user", "content": prompt}]
-                formatted_text = self.tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True
-                )
-                inputs = self.tokenizer(formatted_text, return_tensors="pt").to(
-                    self.model.device
-                )
+                if hasattr(self.tokenizer, "apply_chat_template") and getattr(self.tokenizer, "chat_template", None):
+                    try:
+                        formatted_text = self.tokenizer.apply_chat_template(
+                            messages, tokenize=False, add_generation_prompt=True
+                        )
+                    except Exception:
+                        formatted_text = prompt
+                else:
+                    formatted_text = prompt
+
+                target_dev = getattr(self.model, "device", self.device)
+                inputs = self.tokenizer(
+                    formatted_text,
+                    return_tensors="pt",
+                    truncation=True,
+                    max_length=1024,
+                ).to(target_dev)
 
                 gen_kw: Dict[str, Any] = {
                     "max_new_tokens": max_tokens,
                     "pad_token_id": self.tokenizer.eos_token_id,
                 }
                 if temperature > 0:
-                    gen_kw["temperature"] = temperature
+                    gen_kw["temperature"] = float(temperature)
                     gen_kw["do_sample"] = True
                 else:
                     gen_kw["do_sample"] = False
+                    gen_kw["temperature"] = None
+                    gen_kw["top_p"] = None
+                    gen_kw["top_k"] = None
 
                 with torch.no_grad():
                     outputs = self.model.generate(**inputs, **gen_kw)

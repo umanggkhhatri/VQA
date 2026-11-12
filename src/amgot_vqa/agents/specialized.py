@@ -51,13 +51,14 @@ class _CommonAgentImpl(BaseAgent):
                 texts.append(str(c))
         return texts
 
-    def _execute_model(self, prompt: str, image: Optional[Any]) -> str:
+    def _execute_model(self, prompt: str, image: Optional[Any], question: str = "") -> str:
         """Dispatches prompt to VLM or LLM depending on agent capability and input availability."""
         # 1. Prefer VLM for visual agents when an image is present
         if self.role in ("Vis", "Spa", "Cnt", "Sem") and self.vlm_client is not None and image is not None:
             try:
-                # Use beam generation or single prompt generation
-                results = self.vlm_client.generate(image=image, prompt=prompt, top_k=1, max_new_tokens=150)
+                # For VLM backbones (like BLIP-2), pass concise visual question rather than multi-page schema prompt
+                vlm_query = f"Question: {question} Answer:" if question else prompt
+                results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
                 if results and isinstance(results, list):
                     cand = results[0]
                     if isinstance(cand, tuple) and len(cand) >= 1:
@@ -80,7 +81,8 @@ class _CommonAgentImpl(BaseAgent):
         # 3. Fallback to VLM if LLM was unavailable
         if self.vlm_client is not None:
             try:
-                results = self.vlm_client.generate(image=image, prompt=prompt, top_k=1, max_new_tokens=150)
+                vlm_query = f"Question: {question} Answer:" if question else prompt
+                results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
                 if results and isinstance(results, list):
                     cand = results[0]
                     return str(cand[0]) if isinstance(cand, tuple) else str(cand)
@@ -112,7 +114,7 @@ class _CommonAgentImpl(BaseAgent):
         cand_texts = self._extract_candidate_texts(candidates)
         prompt = build_agent_prompt(self.name, question, cand_texts, context)
 
-        raw_output = self._execute_model(prompt, image)
+        raw_output = self._execute_model(prompt, image, question=question)
         parsed = extract_json_or_fallback(raw_output, agent_name=self.name, default_claim=self.default_claim)
 
         # Enforce strict architecture invariant: fact_type separation based on role

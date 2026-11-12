@@ -56,6 +56,7 @@ show_help() {
     echo -e "  ${GREEN}5, phase5${RESET}         Run Phase 5: Cross-Modal Verifier & Failure Memory (15 unit tests)"
     echo -e "  ${GREEN}6, phase6${RESET}         Run Phase 6: RL Env, State Encoder, Action Masking (23 unit tests)"
     echo -e "  ${GREEN}7, phase7${RESET}         Run Phase 7: PPO Controller, Hierarchical Policy & Reward Engine (26 unit tests)"
+    echo -e "  ${GREEN}real${RESET}              Run Real Neural Model tests on GPU (tests/test_real_models.py)"
     echo -e "  ${GREEN}integration${RESET}       Run all cross-phase integration tests (25 tests)"
     echo -e "  ${GREEN}python${RESET}            Run the interactive Python test runner (scripts/run_all_tests.py)"
     echo ""
@@ -146,6 +147,10 @@ case "${TARGET}" in
             "tests/test_reward.py" \
             "tests/test_policy.py" \
             "tests/test_ppo_training.py"
+        ;;
+    real)
+        run_pytest_suite "Real Neural Model Verification Suite (GPU/Local)" \
+            "tests/test_real_models.py"
         ;;
     integration)
         run_pytest_suite "Cross-Phase End-to-End Integration Suite" \

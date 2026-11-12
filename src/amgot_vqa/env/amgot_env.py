@@ -71,10 +71,16 @@ class AMGoTEnv:
         lambda_r: float = 0.5,
         penalty_redundancy: float = 0.20,
         penalty_verifier_fail: float = 0.30,
+        use_real_models: bool = False,
+        vlm_choice: str = "blip2_3b",
+        llm_choice: str = "qwen2.5-3b",
+        embed_choice: str = "all-MiniLM-L6-v2",
+        device: Optional[str] = None,
     ):
-        self.vlm = vlm_client or VLMClient(mock=True)
-        self.llm = llm_client or LLMClient(mock=True)
-        self.embedder = embedder or get_embedder(mock=True)
+        mock_mode = not use_real_models
+        self.vlm = vlm_client or VLMClient(model_name_or_choice=vlm_choice, device=device, mock=mock_mode)
+        self.llm = llm_client or LLMClient(model_name_or_choice=llm_choice, device=device, mock=mock_mode)
+        self.embedder = embedder or SentenceEmbedder(model_name=embed_choice, device=device, mock=mock_mode)
 
         self.max_budget = float(max_budget)
         self.max_rounds = int(max_rounds)

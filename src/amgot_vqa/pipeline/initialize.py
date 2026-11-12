@@ -152,16 +152,28 @@ def initialize_deliberation(
         # Score choices using VLM
         if vlm_client is not None and target_question:
             try:
-                # First check responder_verify if visual
+                # Query VLM once for answer candidates to avoid multiple forward passes
+                vlm_preds = vlm_client.generate(image=target_image, prompt=target_question, top_k=5)
                 scores = []
                 for cand in candidates:
-                    sc = vlm_client.responder_verify(
-                        image=target_image,
-                        question=target_question,
-                        candidate_text=cand.text,
-                    )
+                    try:
+                        sc = vlm_client.responder_verify(
+                            candidate_text=cand.text,
+                            responder_outputs=vlm_preds,
+                            image=target_image,
+                            question=target_question,
+                        )
+                    except TypeError:
+                        try:
+                            sc = vlm_client.responder_verify(target_image, target_question, cand.text)
+                        except TypeError:
+                            sc = vlm_client.responder_verify(cand.text, vlm_preds)
                     scores.append(float(sc))
-                raw_scores = scores
+                # If at least one candidate had non-zero agreement, use scores
+                if any(s > 0 for s in scores):
+                    raw_scores = scores
+                else:
+                    raw_scores = [1.0] * len(candidates)
             except Exception as e:
                 logger.warning(f"Error querying VLM for choice scores: {e}. Falling back to uniform.")
                 raw_scores = [1.0] * len(candidates)

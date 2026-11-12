@@ -194,12 +194,30 @@ class VLMClient:
             # Family-specific generation
             # -------------------------------------------------------------
             if self.model_family == "blip2":
-                inputs = self.processor(images=target_image, text=prompt, return_tensors="pt")
+                clean_prompt = prompt.strip()
+                # BLIP-2 expects concise VQA prompt. Extract core question if wrapped in agent instructions
+                if "Question to investigate:" in clean_prompt:
+                    q_part = clean_prompt.split("Question to investigate:")[1].split("\n")[0].strip()
+                    clean_prompt = f"Question: {q_part} Answer:"
+                elif "Question:" not in clean_prompt and "question" not in clean_prompt.lower():
+                    clean_prompt = f"Question: {clean_prompt} Answer:"
+                else:
+                    first_line = clean_prompt.split("\n")[0].strip()
+                    clean_prompt = first_line if "Answer:" in first_line else f"{first_line} Answer:"
+
+                inputs = self.processor(
+                    images=target_image,
+                    text=clean_prompt,
+                    return_tensors="pt",
+                    truncation=True,
+                    max_length=128,
+                )
+                target_dev = getattr(self.model, "device", self.device)
                 inputs = {
                     k: (
-                        v.to(self.device).half()
-                        if v.dtype == torch.float32 and self.device in ("cuda", "mps")
-                        else v.to(self.device)
+                        v.to(target_dev).half()
+                        if v.dtype == torch.float32 and str(target_dev).startswith("cuda")
+                        else v.to(target_dev)
                     )
                     for k, v in inputs.items()
                 }
@@ -208,7 +226,7 @@ class VLMClient:
                         **inputs,
                         num_beams=max(top_k, 2),
                         num_return_sequences=top_k,
-                        max_new_tokens=max_new_tokens,
+                        max_new_tokens=min(max_new_tokens, 64),
                         output_scores=True,
                         return_dict_in_generate=True,
                     )
@@ -224,15 +242,16 @@ class VLMClient:
                 formatted_prompt = self.processor.apply_chat_template(
                     conv, add_generation_prompt=True
                 )
+                target_dev = getattr(self.model, "device", self.device)
                 inputs = self.processor(
                     images=target_image, text=formatted_prompt, return_tensors="pt"
-                ).to(self.device)
+                ).to(target_dev)
                 with torch.no_grad():
                     out = self.model.generate(
                         **inputs,
                         num_beams=max(top_k, 2),
                         num_return_sequences=top_k,
-                        max_new_tokens=max_new_tokens,
+                        max_new_tokens=min(max_new_tokens, 64),
                         output_scores=True,
                         return_dict_in_generate=True,
                     )
@@ -251,15 +270,16 @@ class VLMClient:
                 formatted_text = self.processor.apply_chat_template(
                     messages, tokenize=False, add_generation_prompt=True
                 )
+                target_dev = getattr(self.model, "device", self.device)
                 inputs = self.processor(
                     text=[formatted_text], images=[target_image], return_tensors="pt"
-                ).to(self.device)
+                ).to(target_dev)
                 with torch.no_grad():
                     out = self.model.generate(
                         **inputs,
                         num_beams=max(top_k, 2),
                         num_return_sequences=top_k,
-                        max_new_tokens=max_new_tokens,
+                        max_new_tokens=min(max_new_tokens, 64),
                         output_scores=True,
                         return_dict_in_generate=True,
                     )
@@ -290,6 +310,48 @@ class VLMClient:
 
     # Method alias for explicit vlm_generate caller patterns
     vlm_generate = generate
+
+    def responder_verify(
+        self,
+        *args: Any,
+        candidate_text: str = "",
+        responder_outputs: Optional[List[Tuple[str, float]]] = None,
+        image: Optional[Union[Image.Image, Any]] = None,
+        question: str = "",
+        **kwargs: Any,
+    ) -> float:
+        """
+        Verification of candidate by agreement with VLM outputs.
+        Flexible signature supporting:
+          - (image, question, candidate_text) positional
+          - (candidate_text, responder_outputs) positional
+          - keyword arguments
+        """
+        if len(args) == 3:
+            image, question, candidate_text = args[0], args[1], args[2]
+        elif len(args) == 2:
+            if isinstance(args[1], list):
+                candidate_text, responder_outputs = args[0], args[1]
+            else:
+                image, question = args[0], args[1]
+        elif len(args) == 1:
+            candidate_text = args[0]
+
+        if not candidate_text and "candidate_text" in kwargs:
+            candidate_text = kwargs["candidate_text"]
+        if responder_outputs is None and "responder_outputs" in kwargs:
+            responder_outputs = kwargs["responder_outputs"]
+        if image is None and "image" in kwargs:
+            image = kwargs["image"]
+        if not question and "question" in kwargs:
+            question = kwargs["question"]
+
+        if responder_outputs is None:
+            if image is not None and question:
+                responder_outputs = self.generate(image, question, top_k=5)
+            else:
+                responder_outputs = []
+        return responder_verify(candidate_text, responder_outputs)
 
     def _mock_generate(
         self,
