@@ -524,7 +524,9 @@ BTP2/
 ├── docs/                               # Phase specifications & architectural manuals
 │   ├── README.md                       # Documentation index & navigation portal
 │   ├── phase_1_foundation.md           # Full Phase 1 technical specification & API manual
-│   └── phase_2_backbones.md            # Full Phase 2 technical specification & API manual
+│   ├── phase_2_backbones.md            # Full Phase 2 technical specification & API manual
+│   ├── phase_3_agents_mvkb.md          # Full Phase 3 technical specification & API manual
+│   └── phase_4_got_propagation.md      # Full Phase 4 technical specification & API manual
 ├── src/amgot_vqa/                      # Primary package source directory
 │   ├── __init__.py                     # Package entry point
 │   ├── core/                           # Foundation runtime primitives & configuration
@@ -750,17 +752,18 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | Evidence grounding pipeline | `pipeline/grounding.py` (`src/amgot_vqa/pipeline/grounding.py`) | `f_issue`, `f_ground`, `f_select`, `f_sup` all callable | ✅ Complete |
 | Stage A initialization | `pipeline/initialize.py` (`src/amgot_vqa/pipeline/initialize.py`) | Returns strongly-typed `InitialState` with stable p0, U0, Δ0 | ✅ Complete |
 
-### Phase 4: Graph-of-Thought + Novelty Gate + Propagation
-**Deliverable:** Working GoT with relational propagation and belief update
+### Phase 4: Graph-of-Thought + Novelty Gate + Propagation — ✅ Completed
+**Deliverable:** Working GoT with relational propagation and belief update, and 19 unit/integration tests passing.  
+> 📖 Detailed Technical Specification: [`docs/phase_4_got_propagation.md`](docs/phase_4_got_propagation.md)
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Novelty admission gate | `memory/novelty.py` | `D, χ` computed; rejected items in MVKB but not GoT |
-| GoT graph data structure | `got/graph.py` | Add/remove nodes/edges; query by candidate; serializable |
-| Relation estimator (SUP/CON/REF/IND) | `got/relation_estimator.py` | Returns distribution + confidence; IND → no edge |
-| Signed relational propagation | `got/propagation.py` | Logit-space update; `Σ p_{t+1} = 1.0`; no NaN/Inf |
-| Path selector | `got/path_selector.py` | Extracts dominant supporting subgraph per candidate |
-| **Unit tests: `test_got.py`, `test_novelty.py`** | `tests/` | All 12 cases from §15 that apply |
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Novelty admission gate | `memory/novelty.py` (`src/amgot_vqa/memory/novelty.py`) | `D, χ` computed; rejected items in MVKB but not GoT | ✅ Complete |
+| GoT graph data structure | `got/graph.py` (`src/amgot_vqa/got/graph.py`) | Add/remove nodes/edges; query by candidate; serializable | ✅ Complete |
+| Relation estimator (SUP/CON/REF/IND) | `got/relation_estimator.py` (`src/amgot_vqa/got/relation_estimator.py`) | Returns distribution + confidence; IND → no edge | ✅ Complete |
+| Signed relational propagation | `got/propagation.py` (`src/amgot_vqa/got/propagation.py`) | Logit-space update; `Σ p_{t+1} = 1.0`; no NaN/Inf | ✅ Complete |
+| Path selector | `got/path_selector.py` (`src/amgot_vqa/got/path_selector.py`) | Extracts dominant supporting subgraph per candidate | ✅ Complete |
+| **Unit tests: `test_got.py`, `test_novelty.py`, `test_integration_phase4.py`** | `tests/` | All 12 cases from §15 that apply + full integration | ✅ Complete |
 
 ### Phase 5: Cross-Modal Verifier + Failure Memory
 **Deliverable:** Systematic verification that feeds back into state

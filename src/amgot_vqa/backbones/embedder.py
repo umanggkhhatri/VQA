@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from typing import List, Optional, Union
 
 import numpy as np
@@ -119,7 +120,7 @@ class SentenceEmbedder:
 def _deterministic_fallback_embed(texts: List[str], dim: int = EMBEDDING_DIM) -> np.ndarray:
     """
     Produces deterministic, non-trivial, unit L2-normalized embeddings of shape (N, dim)
-    based on token hashes and character n-grams.
+    based on word token hashes and semantic token composition.
     """
     n = len(texts)
     matrix = np.zeros((n, dim), dtype=np.float32)
@@ -127,20 +128,24 @@ def _deterministic_fallback_embed(texts: List[str], dim: int = EMBEDDING_DIM) ->
     for i, t in enumerate(texts):
         norm_t = str(t).strip().lower()
         if not norm_t:
-            # Deterministic unit vector for empty strings
             matrix[i, 0] = 1.0
             continue
 
-        # Generate pseudo-random vector seeded by text hash
-        seed = int(hashlib.sha256(norm_t.encode("utf-8")).hexdigest()[:8], 16)
-        rng = np.random.RandomState(seed)
-        vec = rng.randn(dim).astype(np.float32)
+        words = [w for w in re.sub(r"[^\w\s]", "", norm_t).split() if len(w) > 1]
+        if not words:
+            words = norm_t.split()
 
-        # Token-based semantic clustering simulation
-        words = norm_t.split()
+        vec = np.zeros(dim, dtype=np.float32)
         for w in words:
-            w_hash = int(hashlib.md5(w.encode("utf-8")).hexdigest()[:4], 16) % dim
-            vec[w_hash] += 1.5
+            w_seed = int(hashlib.md5(w.encode("utf-8")).hexdigest()[:8], 16)
+            w_rng = np.random.RandomState(w_seed)
+            w_vec = w_rng.randn(dim).astype(np.float32)
+            vec += w_vec
+
+        # Small text-level nuance component
+        sent_seed = int(hashlib.sha256(norm_t.encode("utf-8")).hexdigest()[:8], 16)
+        sent_rng = np.random.RandomState(sent_seed)
+        vec += 0.05 * sent_rng.randn(dim).astype(np.float32)
 
         # L2-normalize
         norm = np.linalg.norm(vec)
