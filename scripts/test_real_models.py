@@ -88,8 +88,11 @@ def check_environment() -> None:
     cuda_avail = torch.cuda.is_available()
     print_step("CUDA Available", f"{cuda_avail}")
     if cuda_avail:
-        print_step("CUDA Device Name", torch.cuda.get_device_name(0))
-        print_step("CUDA Memory (GB)", f"{torch.cuda.get_device_properties(0).total_memory / 1e9:.2f} GB")
+        dev_count = torch.cuda.device_count()
+        print_step("CUDA Device Count", str(dev_count))
+        cur_dev = torch.cuda.current_device()
+        print_step("CUDA Primary Device", f"cuda:{cur_dev} ({torch.cuda.get_device_name(cur_dev)})")
+        print_step("CUDA Memory (GB)", f"{torch.cuda.get_device_properties(cur_dev).total_memory / 1e9:.2f} GB")
     else:
         mps_avail = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
         print_step("Apple MPS Available", f"{mps_avail}")
@@ -333,8 +336,12 @@ def main() -> None:
 
     check_environment()
 
+    target_dev = args.device
+    if target_dev == "cuda":
+        target_dev = "cuda:0"
+
     # 1. Real Embedder
-    embedder = test_real_embedder(model_name=args.embedder, device=args.device)
+    embedder = test_real_embedder(model_name=args.embedder, device=target_dev)
 
     # 2. Real LLM
     from amgot_vqa.backbones.llm import LLMClient
@@ -342,7 +349,7 @@ def main() -> None:
         print_banner("3. Skipping Real LLM (Mock active)")
         llm = LLMClient(mock=True)
     else:
-        llm = test_real_llm(model_choice=args.llm, device=args.device)
+        llm = test_real_llm(model_choice=args.llm, device=target_dev)
 
     # 3. Real VLM
     from amgot_vqa.backbones.vlm import VLMClient
@@ -350,7 +357,7 @@ def main() -> None:
         print_banner("4. Skipping Real VLM (Mock active)")
         vlm = VLMClient(mock=True)
     else:
-        vlm = test_real_vlm(model_choice=args.vlm, device=args.device)
+        vlm = test_real_vlm(model_choice=args.vlm, device=target_dev)
 
     # 4. Specialized Agents
     test_real_specialized_agents(vlm=vlm, llm=llm)

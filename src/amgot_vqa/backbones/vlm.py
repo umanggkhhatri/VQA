@@ -103,11 +103,31 @@ class VLMClient:
                     load_in_8bit=True,
                     llm_int8_threshold=6.0,
                 )
-                load_kw["device_map"] = "auto"
+                if str(self.device).startswith("cuda"):
+                    dev_idx = 0
+                    if ":" in str(self.device):
+                        try:
+                            dev_idx = int(str(self.device).split(":")[1])
+                        except (ValueError, IndexError):
+                            dev_idx = 0
+                    load_kw["device_map"] = {"": dev_idx}
+                else:
+                    load_kw["device_map"] = "auto"
             else:
-                if self.device in ("cuda", "mps"):
+                if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
                     load_kw["torch_dtype"] = torch.float16
-                load_kw["device_map"] = "auto" if self.device == "cuda" else None
+
+                if str(self.device).startswith("cuda"):
+                    dev_idx = 0
+                    if ":" in str(self.device):
+                        try:
+                            dev_idx = int(str(self.device).split(":")[1])
+                        except (ValueError, IndexError):
+                            dev_idx = 0
+                    # Pin entire composite model to target GPU to prevent multi-GPU fragmentation
+                    load_kw["device_map"] = {"": dev_idx}
+                else:
+                    load_kw["device_map"] = None
 
             # 1. Load Processor
             if self.model_family == "blip2":
@@ -212,7 +232,15 @@ class VLMClient:
                     truncation=True,
                     max_length=128,
                 )
-                target_dev = getattr(self.model, "device", self.device)
+                target_dev = getattr(self.model, "device", None)
+                if target_dev is None or str(target_dev) == "meta":
+                    dev_idx = 0
+                    if str(self.device).startswith("cuda") and ":" in str(self.device):
+                        try:
+                            dev_idx = int(str(self.device).split(":")[1])
+                        except (ValueError, IndexError):
+                            dev_idx = 0
+                    target_dev = torch.device(f"cuda:{dev_idx}" if str(self.device).startswith("cuda") else self.device)
                 inputs = {
                     k: (
                         v.to(target_dev).half()
@@ -397,7 +425,10 @@ class VLMClient:
         # 4. Default fallback answer
         if not candidates:
             # Deterministic heuristic answer from prompt tokens
-            words = [w for w in p_lower.replace("?", "").split() if len(w) > 3 and w not in ("what", "which", "where", "image", "this")]
+            words = [
+                w for w in p_lower.replace("?", "").replace(":", "").split()
+                if len(w) > 3 and w not in ("what", "which", "where", "image", "this", "question", "answer")
+            ]
             primary = words[-1] if words else "object"
             candidates = [(primary, 0.6), (f"the {primary}", 0.4)]
 

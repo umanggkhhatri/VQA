@@ -108,9 +108,20 @@ class LLMClient:
                 "low_cpu_mem_usage": True,
                 "trust_remote_code": True,
             }
-            if self.device in ("cuda", "mps"):
+            if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
                 load_kw["torch_dtype"] = torch.float16
-            load_kw["device_map"] = "auto" if self.device == "cuda" else None
+
+            if str(self.device).startswith("cuda"):
+                dev_idx = 0
+                if ":" in str(self.device):
+                    try:
+                        dev_idx = int(str(self.device).split(":")[1])
+                    except (ValueError, IndexError):
+                        dev_idx = 0
+                # Pin entire model to single target GPU to avoid multi-GPU sharding fragmentation
+                load_kw["device_map"] = {"": dev_idx}
+            else:
+                load_kw["device_map"] = None
 
             self.model = AutoModelForCausalLM.from_pretrained(self.model_path, **load_kw)
 
