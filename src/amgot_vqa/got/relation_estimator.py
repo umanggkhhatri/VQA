@@ -229,3 +229,4 @@ class RelationEstimator:
             confidence=res.confidence,
             signed_weight=res.signed_weight,
         )
+

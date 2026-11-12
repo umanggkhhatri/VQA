@@ -157,3 +157,4 @@ class TestPhase4EndToEndIntegration:
         for cand_text, path in paths.items():
             assert path.candidate == cand_text
             assert 0.0 <= path.mean_reliability <= 1.0
+
