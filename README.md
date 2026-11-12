@@ -794,16 +794,21 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | **Smoke test: heuristic policy** | `tests/test_env_smoke.py` | Fixed invoke→expand→verify→stop sequence runs |
 | **Cross-phase integration test** | `tests/test_integration_phase6.py` | End-to-end multi-round run with §17 schema validation |
 
-### Phase 7: Reward Function + PPO Training
-**Deliverable:** Trained hierarchical policy with training curves
+### Phase 7: Reward Function + PPO Training — ✅ Completed
+**Deliverable:** Complete mathematical RL training framework adhering to `personal/RL_T.pdf` (Eq. 2–48, Table 1–4, Algorithm 1), including 483-D state representation, Hierarchical Actor-Critic policy, Stage O mathematical reward engine with potential-based shaping, PPO trainer with GAE, checkpoint persistence, and 28 unit/integration tests passing (171/171 total).  
+> 📖 Detailed Technical Specification: [`docs/phase_7_ppo_controller.md`](docs/phase_7_ppo_controller.md)
 
 | Task | Module | Acceptance Criteria |
 |---|---|---|
-| Dense + terminal reward engine | `controller/reward.py` | All components logged individually |
-| Actor-Critic policy network | `controller/policy.py` | Hierarchical output: operation logits + target logits |
-| PPO training loop | `controller/train_controller.py` | Training curves saved; loss decreasing |
-| Reward scale tuning | configs | Validated on validation episodes |
-| **Checkpoint saved** | outputs/ | Loadable for evaluation |
+| 483-D state representation | `controller/state_encoder.py` | Assembles $[x_0 (256); p_t (8); g_t (128); F_t (8); h_t (64); u_t (10); m_t (9)] \in \mathbb{R}^{483}$ with 128-D backward compatibility |
+| Stage O reward engine | `controller/reward.py` | Implements Eq. (21)-(38): potential-based shaping ($r_t^{\text{shape}}$) with $\Phi(S_{\text{term}}) \equiv 0$, visual-masked faithfulness, graph reliability, cost, penalties, terminal reward, and individual breakdown |
+| Hierarchical Actor-Critic network | `controller/policy.py` | Implements Eq. (6)-(13): shared 256-D MLP encoder, masked operation head ($l_t^o \in \mathbb{R}^6$), attention target scoring ($u_t(o, z)$), 47-D catalog, and linear critic head |
+| PPO training loop + GAE | `controller/train_controller.py` | Algorithm 1: RolloutBuffer, GAE ($\hat{A}_t, \hat{R}_t$), clipped surrogate loss $L_{\text{CLIP}}$, critic MSE loss $L_V$, entropy regularizer $H(\pi_\theta)$, and curves logging |
+| Reward scale & hyperparameters | `configs/ppo.yaml` | Aligned with Table 2–3 of `RL_T.pdf`: $\gamma=0.99, \lambda_{\text{gae}}=0.95, \epsilon=0.20, \lambda_s=0.50$ |
+| **Unit tests: Stage O Reward** | `tests/test_reward.py` | 11 tests verifying potentials, shaping, visual masks, penalties, terminal bonus, and breakdowns |
+| **Unit tests: Hierarchical Policy** | `tests/test_policy.py` | 9 tests verifying 483-D/128-D forward passes, dynamic masking, deterministic sampling, and checkpoint save/load |
+| **Unit tests: PPO & Buffer** | `tests/test_ppo_training.py` | 6 tests verifying GAE computation, minibatch generation, rollout collection, gradient updates, and curves logging |
+| **Cross-phase integration test** | `tests/test_integration_phase7.py` | 2 tests verifying dual-import identity parity and closed-loop training $\to$ checkpoint $\to$ inference $\to$ §17 schema validation |
 
 ### Phase 8: Full Evaluation + Ablations
 **Deliverable:** All paper tables and figures
@@ -987,11 +992,18 @@ pytest tests/test_phase1.py -v
 # Phase 2: Frozen baseline
 python scripts/run_baseline.py --config configs/default.yaml
 
-# Phase 6: Smoke test with random policy
-python -m pytest tests/test_env_smoke.py -v
+# Run complete test suite (171 tests across Phases 1 through 7)
+./run_tests.sh all
+# or
+python scripts/run_all_tests.py
 
-# Phase 7: Train RL controller
-python -m src.amgot_vqa.controller.train_controller --config configs/ppo.yaml
+# Run Phase 7 specific tests (28 unit and integration tests)
+./run_tests.sh 7
+
+# Phase 7: Train RL controller CLI
+python -m amgot_vqa.controller.train_controller --config configs/ppo.yaml --episodes 50 --out-dir results/checkpoints/phase7
+# or via root wrapper:
+python controller/train_controller.py --episodes 50
 
 # Phase 8: Full evaluation
 python scripts/run_eval.py --config configs/default.yaml --datasets scienceqa okvqa vqa_introspect math

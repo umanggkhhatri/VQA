@@ -14,7 +14,7 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 | [Phase 4: Graph-of-Thought](phase_4_got_propagation.md) | Phase 4 | ✅ Complete | Relational GoT graph, novelty admission gate, logit-space signed relational propagation, and dominant supporting subgraph extraction. |
 | [Phase 5: Verifier & Failure Memory](phase_5_verifier_failure_memory.md) | Phase 5 | ✅ Complete | Cross-modal visual judge, faithfulness feedback, candidate faithfulness fusion, and persistent failure memory. |
 | [Phase 6: RL Environment](phase_6_rl_env.md) | Phase 6 | ✅ Complete | Gymnasium environment `AMGoTEnv`, factorized action space, dynamic action masking, 128-D state encoder, terminal log-space fusion, and provenance generator. |
-| **Phase 7: Policy & PPO Training** | Phase 7 | ⏳ Pending | Dense reward engine, Actor-Critic policy, and PPO training loop. |
+| [Phase 7: Policy & PPO Controller](phase_7_ppo_controller.md) | Phase 7 | ✅ Complete | Complete mathematical RL framework: 483-D state representation, Hierarchical Actor-Critic network, Stage O reward engine with potential-based shaping, and PPO training loop with GAE. |
 | **Phase 8: Evaluation & Ablations** | Phase 8 | ⏳ Pending | Full benchmark evaluations, 10 ablation studies, and paper table generators. |
 
 ---
@@ -61,26 +61,35 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 * **Gymnasium-Compatible Deliberation Environment (`AMGoTEnv`):** Closed-loop deliberation MDP with dense multi-component reward decomposition $\to$ [phase_6_rl_env.md#24-dense-multi-component-reward-engine](phase_6_rl_env.md#24-dense-multi-component-reward-engine).
 * **Terminal Decision & Provenance Explanation:** Log-space belief-faithfulness fusion ($y^*$) and §17 structured JSON explanation generator $\to$ [phase_6_rl_env.md#25-stage-m-log-space-belief-faithfulness-fusion](phase_6_rl_env.md#25-stage-m-log-space-belief-faithfulness-fusion).
 
+### Phase 7 Deliverables
+* **State Vector Assembly ($s_t \in \mathbb{R}^{483}$):** 483-dimensional comprehensive state representation concatenating context, beliefs, GoT graph summary, faithfulness, history, progress, and metadata $\to$ [phase_7_ppo_controller.md#2-complete-state-vector-representation-d_s--483](phase_7_ppo_controller.md#2-complete-state-vector-representation-d_s--483).
+* **Hierarchical Actor-Critic Network:** Shared 256-D MLP encoder, dynamically-masked operation policy head, learned attention-style target scoring projection, and linear critic head $\to$ [phase_7_ppo_controller.md#3-hierarchical-actor-critic-neural-architecture](phase_7_ppo_controller.md#3-hierarchical-actor-critic-neural-architecture).
+* **Stage O Mathematical Reward Engine:** Potential-based reward shaping $r_t^{\text{shape}} = \lambda_s [\gamma \Phi(S_{t+1}) - \Phi(S_t)]$ with absorbing terminal potential strictly zero $\Phi(S_{\text{terminal}}) \equiv 0$, belief-weighted faithfulness gain, graph reliability gain, computational cost, redundancy penalty, verification penalty, and terminal reward $R_T$ $\to$ [phase_7_ppo_controller.md#4-stage-o-mathematical-reward-engine](phase_7_ppo_controller.md#4-stage-o-mathematical-reward-engine).
+* **PPO Optimization with GAE:** Rollout buffer storing transitions, Generalized Advantage Estimation (GAE), clipped surrogate policy loss $L_{\text{CLIP}}$, critic MSE loss $L_V$, entropy regularizer $H(\pi_\theta)$, and curves JSON logging $\to$ [phase_7_ppo_controller.md#5-ppo-optimization-algorithm-with-gae](phase_7_ppo_controller.md#5-ppo-optimization-algorithm-with-gae).
+
 ---
 
 ## Verification & Unit Testing
 
-All components are verified via the Phase 1 through Phase 6 test suites:
+All components are verified via the Phase 1 through Phase 7 test suites:
 
 ```bash
-# Run full suite (143 tests)
+# Run full suite (171 tests across all phases)
 ./run_tests.sh all
+# or
+python scripts/run_all_tests.py
 # or
 PYTHONPATH=.:src pytest tests/ -v
 
-# Run individual test suites
-pytest tests/test_phase1.py -v
-pytest tests/test_phase2.py -v
-pytest tests/test_phase3_unit.py -v
-pytest tests/test_got.py tests/test_novelty.py -v
-pytest tests/test_verifier.py -v
-pytest tests/test_action_mask.py tests/test_state_encoder.py tests/test_env_smoke.py -v
-pytest tests/test_integration_phase6.py -v
+# Run individual phase test suites
+./run_tests.sh 1          # Phase 1: Foundation (31 tests)
+./run_tests.sh 2          # Phase 2: Backbones & Baselines (15 tests)
+./run_tests.sh 3          # Phase 3: Specialist Agents & MVKB (18 tests)
+./run_tests.sh 4          # Phase 4: Graph-of-Thought & Novelty Gate (18 tests)
+./run_tests.sh 5          # Phase 5: Verifier & Failure Memory (15 tests)
+./run_tests.sh 6          # Phase 6: RL Env, State Encoder, Action Masking (23 tests)
+./run_tests.sh 7          # Phase 7: PPO Controller, Policy & Reward Engine (26 tests)
+./run_tests.sh integration # Cross-Phase Integration Suite (25 tests)
 ```
 
-All 143 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.
+All 171 unit, smoke, and cross-phase integration tests pass with 100% test coverage over deliverables.

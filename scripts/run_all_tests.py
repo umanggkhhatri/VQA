@@ -79,6 +79,15 @@ TEST_SUITES = [
         ],
     },
     {
+        "phase": "Phase 7",
+        "name": "PPO Controller, Hierarchical Policy & Mathematical Reward Engine",
+        "files": [
+            "tests/test_reward.py",
+            "tests/test_policy.py",
+            "tests/test_ppo_training.py",
+        ],
+    },
+    {
         "phase": "Integration",
         "name": "Cross-Phase End-to-End Reasoning Integration",
         "files": [
@@ -87,6 +96,7 @@ TEST_SUITES = [
             "tests/test_integration_phase4.py",
             "tests/test_integration_phase5.py",
             "tests/test_integration_phase6.py",
+            "tests/test_integration_phase7.py",
         ],
     },
 ]
