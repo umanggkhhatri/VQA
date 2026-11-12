@@ -15,12 +15,33 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
+import socket
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ..core.types import Sample
 
 logger = logging.getLogger("AMGoT-VQA.Datasets")
+
+_NETWORK_AVAILABLE: Optional[bool] = None
+
+
+def _has_network_access() -> bool:
+    """Checks whether outbound network access to HuggingFace is reachable."""
+    global _NETWORK_AVAILABLE
+    if _NETWORK_AVAILABLE is not None:
+        return _NETWORK_AVAILABLE
+    if os.environ.get("HF_HUB_OFFLINE") == "1" or os.environ.get("TRANSFORMERS_OFFLINE") == "1":
+        _NETWORK_AVAILABLE = False
+        return False
+    try:
+        s = socket.create_connection(("huggingface.co", 443), timeout=0.5)
+        s.close()
+        _NETWORK_AVAILABLE = True
+    except (OSError, socket.timeout):
+        _NETWORK_AVAILABLE = False
+    return _NETWORK_AVAILABLE
 
 
 # -------------------------------------------------------------------------
@@ -178,40 +199,41 @@ def load_scienceqa(
             except Exception as e:
                 logger.warning(f"Error reading local ScienceQA: {e}")
 
-    # 2. Try HuggingFace datasets
-    try:
-        from datasets import load_dataset as hf_load_dataset  # type: ignore
+    # 2. Try HuggingFace datasets if network is reachable
+    if _has_network_access():
+        try:
+            from datasets import load_dataset as hf_load_dataset  # type: ignore
 
-        hf_ds = hf_load_dataset("derek-thomas/ScienceQA", split=split)
-        samples = []
-        for i, item in enumerate(hf_ds):
-            if max_samples and len(samples) >= max_samples:
-                break
-            choices = item.get("choices", [])
-            ans_idx = item.get("answer", 0)
-            ans = choices[ans_idx] if choices and 0 <= ans_idx < len(choices) else str(ans_idx)
-            img = item.get("image")
-            samples.append(
-                Sample(
-                    id=f"scienceqa_{split}_{i}",
-                    dataset="scienceqa",
-                    image=img,
-                    question=str(item.get("question", "")),
-                    choices=choices,
-                    answers=[ans],
-                    metadata={
-                        "subject": item.get("subject", ""),
-                        "topic": item.get("topic", ""),
-                        "grade": item.get("grade", ""),
-                        "hint": item.get("hint", ""),
-                        "solution": item.get("solution", ""),
-                    },
+            hf_ds = hf_load_dataset("derek-thomas/ScienceQA", split=split)
+            samples = []
+            for i, item in enumerate(hf_ds):
+                if max_samples and len(samples) >= max_samples:
+                    break
+                choices = item.get("choices", [])
+                ans_idx = item.get("answer", 0)
+                ans = choices[ans_idx] if choices and 0 <= ans_idx < len(choices) else str(ans_idx)
+                img = item.get("image")
+                samples.append(
+                    Sample(
+                        id=f"scienceqa_{split}_{i}",
+                        dataset="scienceqa",
+                        image=img,
+                        question=str(item.get("question", "")),
+                        choices=choices,
+                        answers=[ans],
+                        metadata={
+                            "subject": item.get("subject", ""),
+                            "topic": item.get("topic", ""),
+                            "grade": item.get("grade", ""),
+                            "hint": item.get("hint", ""),
+                            "solution": item.get("solution", ""),
+                        },
+                    )
                 )
-            )
-        if len(samples) > 0:
-            return samples
-    except Exception as e:
-        logger.info(f"ScienceQA HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
+            if len(samples) > 0:
+                return samples
+        except Exception as e:
+            logger.info(f"ScienceQA HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
 
     # 3. Fallback to synthetic benchmark generator
     return _generate_synthetic_scienceqa(target_count, split)
@@ -235,33 +257,34 @@ def load_okvqa(
             except Exception as e:
                 logger.warning(f"Error reading local OK-VQA: {e}")
 
-    try:
-        from datasets import load_dataset as hf_load_dataset  # type: ignore
+    if _has_network_access():
+        try:
+            from datasets import load_dataset as hf_load_dataset  # type: ignore
 
-        hf_ds = hf_load_dataset("HuggingFaceM4/OK-VQA", split=split)
-        samples = []
-        for i, item in enumerate(hf_ds):
-            if max_samples and len(samples) >= max_samples:
-                break
-            raw_answers = item.get("answers", [])
-            ans_list = [a.get("answer", "") for a in raw_answers if isinstance(a, dict)]
-            if not ans_list and isinstance(raw_answers, list):
-                ans_list = [str(a) for a in raw_answers]
-            samples.append(
-                Sample(
-                    id=f"okvqa_{split}_{i}",
-                    dataset="okvqa",
-                    image=item.get("image"),
-                    question=str(item.get("question", "")),
-                    choices=None,
-                    answers=ans_list,
-                    metadata={"question_id": item.get("question_id", i)},
+            hf_ds = hf_load_dataset("HuggingFaceM4/OK-VQA", split=split)
+            samples = []
+            for i, item in enumerate(hf_ds):
+                if max_samples and len(samples) >= max_samples:
+                    break
+                raw_answers = item.get("answers", [])
+                ans_list = [a.get("answer", "") for a in raw_answers if isinstance(a, dict)]
+                if not ans_list and isinstance(raw_answers, list):
+                    ans_list = [str(a) for a in raw_answers]
+                samples.append(
+                    Sample(
+                        id=f"okvqa_{split}_{i}",
+                        dataset="okvqa",
+                        image=item.get("image"),
+                        question=str(item.get("question", "")),
+                        choices=None,
+                        answers=ans_list,
+                        metadata={"question_id": item.get("question_id", i)},
+                    )
                 )
-            )
-        if len(samples) > 0:
-            return samples
-    except Exception as e:
-        logger.info(f"OK-VQA HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
+            if len(samples) > 0:
+                return samples
+        except Exception as e:
+            logger.info(f"OK-VQA HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
 
     return _generate_synthetic_okvqa(target_count, split)
 
@@ -284,32 +307,33 @@ def load_vqa_introspect(
             except Exception as e:
                 logger.warning(f"Error reading local VQA-Introspect: {e}")
 
-    try:
-        from datasets import load_dataset as hf_load_dataset  # type: ignore
+    if _has_network_access():
+        try:
+            from datasets import load_dataset as hf_load_dataset  # type: ignore
 
-        hf_ds = hf_load_dataset("allenai/vqa-introspect", split=split)
-        samples = []
-        for i, item in enumerate(hf_ds):
-            if max_samples and len(samples) >= max_samples:
-                break
-            samples.append(
-                Sample(
-                    id=f"vqa_introspect_{split}_{i}",
-                    dataset="vqa_introspect",
-                    image=item.get("image"),
-                    question=str(item.get("sub_question") or item.get("question", "")),
-                    choices=None,
-                    answers=[str(item.get("sub_answer") or item.get("answer", ""))],
-                    metadata={
-                        "parent_question": item.get("parent_question", ""),
-                        "parent_answer": item.get("parent_answer", ""),
-                    },
+            hf_ds = hf_load_dataset("allenai/vqa-introspect", split=split)
+            samples = []
+            for i, item in enumerate(hf_ds):
+                if max_samples and len(samples) >= max_samples:
+                    break
+                samples.append(
+                    Sample(
+                        id=f"vqa_introspect_{split}_{i}",
+                        dataset="vqa_introspect",
+                        image=item.get("image"),
+                        question=str(item.get("sub_question") or item.get("question", "")),
+                        choices=None,
+                        answers=[str(item.get("sub_answer") or item.get("answer", ""))],
+                        metadata={
+                            "parent_question": item.get("parent_question", ""),
+                            "parent_answer": item.get("parent_answer", ""),
+                        },
+                    )
                 )
-            )
-        if len(samples) > 0:
-            return samples
-    except Exception as e:
-        logger.info(f"VQA-Introspect HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
+            if len(samples) > 0:
+                return samples
+        except Exception as e:
+            logger.info(f"VQA-Introspect HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
 
     return _generate_synthetic_vqa_introspect(target_count, split)
 
@@ -332,33 +356,34 @@ def load_math(
             except Exception as e:
                 logger.warning(f"Error reading local MATH: {e}")
 
-    try:
-        from datasets import load_dataset as hf_load_dataset  # type: ignore
+    if _has_network_access():
+        try:
+            from datasets import load_dataset as hf_load_dataset  # type: ignore
 
-        hf_ds = hf_load_dataset("competition_math", split=split)
-        samples = []
-        for i, item in enumerate(hf_ds):
-            if max_samples and len(samples) >= max_samples:
-                break
-            samples.append(
-                Sample(
-                    id=f"math_{split}_{i}",
-                    dataset="math",
-                    image=None,
-                    question=str(item.get("problem", "")),
-                    choices=None,
-                    answers=[str(item.get("solution", ""))],
-                    metadata={
-                        "category": item.get("type", ""),
-                        "level": item.get("level", ""),
-                        "is_text_only": True,
-                    },
+            hf_ds = hf_load_dataset("competition_math", split=split)
+            samples = []
+            for i, item in enumerate(hf_ds):
+                if max_samples and len(samples) >= max_samples:
+                    break
+                samples.append(
+                    Sample(
+                        id=f"math_{split}_{i}",
+                        dataset="math",
+                        image=None,
+                        question=str(item.get("problem", "")),
+                        choices=None,
+                        answers=[str(item.get("solution", ""))],
+                        metadata={
+                            "category": item.get("type", ""),
+                            "level": item.get("level", ""),
+                            "is_text_only": True,
+                        },
+                    )
                 )
-            )
-        if len(samples) > 0:
-            return samples
-    except Exception as e:
-        logger.info(f"MATH HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
+            if len(samples) > 0:
+                return samples
+        except Exception as e:
+            logger.info(f"MATH HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite.")
 
     return _generate_synthetic_math(target_count, split)
 

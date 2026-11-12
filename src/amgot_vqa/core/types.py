@@ -69,6 +69,19 @@ class Candidate:
 # 3. Evidence: New information from an action
 # -------------------------------------------------------------------------
 @dataclass
+class GroundedRegion:
+    """Bounding box or spatial description pinning evidence to an image region."""
+    box_2d: Optional[List[float]] = None  # [ymin, xmin, ymax, xmax] or normalized coordinates
+    label: str = ""
+    description: str = ""
+    confidence: float = 1.0
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class Evidence:
     """Action-conditioned evidence acquired from specialized agents or operators."""
     round: int = 0
@@ -78,9 +91,23 @@ class Evidence:
     regions: List[Any] = field(default_factory=list)
     confidence: float = 1.0
     raw_output: str = ""
+    agent_role: str = ""  # Role tag: "Vis", "Spa", "Cnt", "Sem", "Com", "Log", or "A_vis"
+    fact_type: str = "observed_visual"  # "observed_visual" vs "inferred_commonsense"
+    observed_visual_facts: List[str] = field(default_factory=list)
+    inferred_commonsense_facts: List[str] = field(default_factory=list)
+    visual_entities: List[str] = field(default_factory=list)
+
+    def __post_init__(self):
+        if not self.agent_role:
+            self.agent_role = self.agent
+        if not self.agent:
+            self.agent = self.agent_role
+        self.confidence = max(0.0, min(1.0, float(self.confidence)))
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        d["regions"] = [r.to_dict() if hasattr(r, "to_dict") else r for r in self.regions]
+        return d
 
 
 # -------------------------------------------------------------------------
@@ -96,9 +123,27 @@ class KnowledgeTuple:
     candidate: str = ""
     hypothesis: str = ""
     local_support: float = 0.0
+    agent_role: str = ""
+    round_num: Optional[int] = None
+    support_score: Optional[float] = None
+
+    def __post_init__(self):
+        if self.round_num is not None:
+            self.round = self.round_num
+        else:
+            self.round_num = self.round
+        if self.support_score is not None:
+            self.local_support = self.support_score
+        else:
+            self.support_score = self.local_support
+        self.local_support = max(0.0, min(1.0, float(self.local_support)))
+        self.support_score = self.local_support
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if hasattr(self.grounded_evidence, "to_dict"):
+            d["grounded_evidence"] = self.grounded_evidence.to_dict()
+        return d
 
 
 # -------------------------------------------------------------------------
@@ -213,3 +258,34 @@ class Trace:
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
+
+
+# -------------------------------------------------------------------------
+# 11. InitialState: Stage A Multimodal Initialization Output
+# -------------------------------------------------------------------------
+@dataclass
+class InitialState:
+    """Stage A multimodal initialization output state."""
+    candidates: List[Candidate]  # Y = [c_1, ..., c_m]
+    p0: List[float]              # Initial probabilities summing to 1.0
+    U0: float                    # Initial uncertainty / entropy
+    Delta0: float                # Initial top-2 margin
+    G0: Any                      # Initial empty Graph-of-Thought
+    sample: Optional[Sample] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def Y(self) -> List[Candidate]:
+        """Convenience alias for candidate hypothesis list."""
+        return self.candidates
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "candidates": [c.to_dict() for c in self.candidates],
+            "p0": self.p0,
+            "U0": self.U0,
+            "Delta0": self.Delta0,
+            "G0": self.G0 if not hasattr(self.G0, "to_dict") else self.G0.to_dict(),
+            "metadata": self.metadata,
+        }
+

@@ -5,6 +5,7 @@ from .types import (
     Sample,
     Candidate,
     Evidence,
+    GroundedRegion,
     KnowledgeTuple,
     GoTNode,
     GoTEdge,
@@ -12,6 +13,7 @@ from .types import (
     FailureRecord,
     ControllerState,
     Trace,
+    InitialState,
 )
 from .config import (
     AppConfig,
@@ -34,6 +36,7 @@ __all__ = [
     "Sample",
     "Candidate",
     "Evidence",
+    "GroundedRegion",
     "KnowledgeTuple",
     "GoTNode",
     "GoTEdge",
@@ -41,6 +44,7 @@ __all__ = [
     "FailureRecord",
     "ControllerState",
     "Trace",
+    "InitialState",
     "AppConfig",
     "GeneralConfig",
     "ModelsConfig",

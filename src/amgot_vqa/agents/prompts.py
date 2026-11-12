@@ -1,0 +1,232 @@
+"""
+Prompt Templates and Structured Parsing for AMGoT-VQA Specialized Agents.
+
+Defines role-conditioned prompt templates and a hardened fallback parser that
+extracts structured Evidence fields (claim, observed visual facts, inferred commonsense facts,
+visual entities, confidence) from any VLM/LLM completion without crashing.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional, Union
+
+logger = logging.getLogger("AMGoT-VQA.Prompts")
+
+# -------------------------------------------------------------------------
+# Prompt Templates for 6 Specialist Roles
+# -------------------------------------------------------------------------
+
+SYSTEM_PROMPT_HEADER = """You are a specialized reasoning agent in a multi-agent Visual Question Answering system.
+Your job is to investigate an image and question from your specific capability standpoint.
+You MUST output your finding as a strictly valid JSON object adhering to this schema:
+{
+  "claim": "<concise 1-2 sentence statement of your finding>",
+  "fact_type": "<observed_visual OR inferred_commonsense>",
+  "observed_visual_facts": ["<purely visible fact 1>", "<purely visible fact 2>"],
+  "inferred_commonsense_facts": ["<inferred deduction or domain rule 1>"],
+  "visual_entities": ["<object or region 1>", "<object or region 2>"],
+  "confidence": <float between 0.0 and 1.0>
+}
+Keep observed visual facts STRICTLY separate from inferred commonsense facts. Do not mix them.
+"""
+
+ROLE_INSTRUCTIONS: Dict[str, str] = {
+    "A_vis": (
+        "ROLE: Visual Perception Specialist (A_vis).\n"
+        "Focus exclusively on directly visible physical attributes: colors, textures, materials, "
+        "shapes, lighting, and clearly visible objects. Set fact_type='observed_visual'."
+    ),
+    "A_spa": (
+        "ROLE: Spatial Relationship Specialist (A_spa).\n"
+        "Focus on relative positions, directions (left, right, above, below, behind, inside), "
+        "distances, scene layout, and perspective between entities. Set fact_type='observed_visual'."
+    ),
+    "A_cnt": (
+        "ROLE: Counting & Numerical Specialist (A_cnt).\n"
+        "Focus strictly on counting specific entities or enumerating instances, parts, or groups "
+        "present in the scene. Provide precise numerical findings. Set fact_type='observed_visual'."
+    ),
+    "A_sem": (
+        "ROLE: Semantic & Functional Specialist (A_sem).\n"
+        "Focus on fine-grained object categories, names, labels, affordances, and functions of "
+        "identifiable objects. Set fact_type='observed_visual'."
+    ),
+    "A_com": (
+        "ROLE: Commonsense & World Knowledge Specialist (A_com).\n"
+        "Focus on external world knowledge, physical laws, biological rules, causal mechanisms, "
+        "and cultural context that cannot be seen directly in pixels. Set fact_type='inferred_commonsense'."
+    ),
+    "A_log": (
+        "ROLE: Compositional & Logical Deductions Specialist (A_log).\n"
+        "Focus on multi-clause logical reasoning, condition checking, consistency verification, "
+        "and process of elimination across candidate answers. Set fact_type='inferred_commonsense'."
+    ),
+}
+
+
+def build_agent_prompt(
+    agent_name: str,
+    question: str,
+    candidates: Optional[List[str]] = None,
+    context: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Constructs role-conditioned prompt for a specialist agent."""
+    role_instruction = ROLE_INSTRUCTIONS.get(agent_name, ROLE_INSTRUCTIONS["A_vis"])
+    cands_str = ""
+    if candidates:
+        cands_str = "\nCompeting Candidate Answers:\n" + "\n".join(f"- {c}" for c in candidates)
+
+    ctx_str = ""
+    if context:
+        ctx_items = [f"{k}: {v}" for k, v in context.items() if k not in ("image", "vlm_client")]
+        if ctx_items:
+            ctx_str = "\nDeliberation Context:\n" + "\n".join(ctx_items)
+
+    prompt = (
+        f"{SYSTEM_PROMPT_HEADER}\n"
+        f"{role_instruction}\n\n"
+        f"Question to investigate: {question}"
+        f"{cands_str}"
+        f"{ctx_str}\n\n"
+        "Return ONLY the JSON object. Do not include markdown preamble."
+    )
+    return prompt
+
+
+# -------------------------------------------------------------------------
+# Robust JSON Extraction and Fallback Parsing
+# -------------------------------------------------------------------------
+
+def extract_json_or_fallback(
+    raw_text: str,
+    agent_name: str = "A_vis",
+    default_claim: str = "",
+) -> Dict[str, Any]:
+    """
+    Robustly parses agent output into Evidence fields.
+    Handles pure JSON, markdown-wrapped JSON (```json ... ```), partial JSON,
+    and unstructured text completions without throwing exceptions.
+    """
+    default_fact_type = "observed_visual" if agent_name in ("A_vis", "A_spa", "A_cnt", "A_sem") else "inferred_commonsense"
+
+    parsed: Optional[Dict[str, Any]] = None
+
+    if not raw_text or not raw_text.strip():
+        return {
+            "claim": default_claim or f"{agent_name} observed default feature.",
+            "fact_type": default_fact_type,
+            "observed_visual_facts": [default_claim] if default_fact_type == "observed_visual" and default_claim else [],
+            "inferred_commonsense_facts": [default_claim] if default_fact_type == "inferred_commonsense" and default_claim else [],
+            "visual_entities": [],
+            "confidence": 0.8,
+            "raw_output": raw_text or "",
+        }
+
+    # 1. Attempt markdown code block extraction
+    json_block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw_text, re.DOTALL | re.IGNORECASE)
+    if json_block_match:
+        try:
+            parsed = json.loads(json_block_match.group(1))
+        except Exception:
+            pass
+
+    # 2. Attempt direct JSON parsing of the entire string or substring
+    if parsed is None:
+        try:
+            parsed = json.loads(raw_text.strip())
+        except Exception:
+            # Find innermost or outermost curly braces
+            brace_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
+            if brace_match:
+                try:
+                    parsed = json.loads(brace_match.group(1))
+                except Exception:
+                    pass
+
+    # 3. If valid JSON was found, clean and validate fields
+    if isinstance(parsed, dict):
+        claim = str(parsed.get("claim") or parsed.get("finding") or "").strip()
+        fact_type = str(parsed.get("fact_type") or default_fact_type).strip()
+        if fact_type not in ("observed_visual", "inferred_commonsense"):
+            fact_type = default_fact_type
+
+        obs_facts = parsed.get("observed_visual_facts", [])
+        if not isinstance(obs_facts, list):
+            obs_facts = [str(obs_facts)] if obs_facts else []
+        obs_facts = [str(f).strip() for f in obs_facts if str(f).strip()]
+
+        inf_facts = parsed.get("inferred_commonsense_facts", [])
+        if not isinstance(inf_facts, list):
+            inf_facts = [str(inf_facts)] if inf_facts else []
+        inf_facts = [str(f).strip() for f in inf_facts if str(f).strip()]
+
+        entities = parsed.get("visual_entities", [])
+        if not isinstance(entities, list):
+            entities = [str(entities)] if entities else []
+        entities = [str(e).strip() for e in entities if str(e).strip()]
+
+        try:
+            confidence = float(parsed.get("confidence", 0.8))
+        except (ValueError, TypeError):
+            confidence = 0.8
+        confidence = max(0.0, min(1.0, confidence))
+
+        if not claim:
+            claim = obs_facts[0] if obs_facts else (inf_facts[0] if inf_facts else "Extracted agent clue.")
+
+        # Ensure separation: if fact_type is observed_visual, ensure at least one visual fact
+        if fact_type == "observed_visual" and not obs_facts and claim:
+            obs_facts = [claim]
+        elif fact_type == "inferred_commonsense" and not inf_facts and claim:
+            inf_facts = [claim]
+
+        return {
+            "claim": claim,
+            "fact_type": fact_type,
+            "observed_visual_facts": obs_facts,
+            "inferred_commonsense_facts": inf_facts,
+            "visual_entities": entities,
+            "confidence": confidence,
+            "raw_output": raw_text,
+        }
+
+    # 4. Fallback: Parse unstructured text using heuristics and regex
+    clean_text = raw_text.strip()
+    first_line = clean_text.split("\n")[0].strip()
+    claim = first_line[:200] if first_line else default_claim or "Extracted feature finding."
+
+    # Look for confidence numbers (e.g., "confidence: 0.85" or "85%")
+    conf_match = re.search(r"(?:confidence|certainty|score)[:=\s]+(0\.\d+|1\.0|\d{1,3}%)", clean_text, re.IGNORECASE)
+    confidence = 0.8
+    if conf_match:
+        val_str = conf_match.group(1)
+        if "%" in val_str:
+            confidence = float(val_str.replace("%", "")) / 100.0
+        else:
+            confidence = float(val_str)
+    confidence = max(0.0, min(1.0, confidence))
+
+    # Look for bullet points or entities
+    entities: List[str] = []
+    entity_matches = re.findall(r"(?:entity|object|region)[:\s]+([a-zA-Z0-9_\-\s]+)", clean_text, re.IGNORECASE)
+    for em in entity_matches:
+        for item in em.split(","):
+            if item.strip() and len(item.strip()) < 40:
+                entities.append(item.strip())
+
+    obs_facts = [claim] if default_fact_type == "observed_visual" else []
+    inf_facts = [claim] if default_fact_type == "inferred_commonsense" else []
+
+    return {
+        "claim": claim,
+        "fact_type": default_fact_type,
+        "observed_visual_facts": obs_facts,
+        "inferred_commonsense_facts": inf_facts,
+        "visual_entities": entities,
+        "confidence": confidence,
+        "raw_output": raw_text,
+    }
+

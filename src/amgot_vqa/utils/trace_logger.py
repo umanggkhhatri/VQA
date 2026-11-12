@@ -124,6 +124,9 @@ class TraceLogger:
         with open(self.log_path, "a", encoding="utf-8") as f:
             f.write(line + "\n")
 
+    # Alias for explicit log_trace callers
+    log_trace = log
+
     @classmethod
     def read_traces(cls, path: Union[str, Path]) -> List[Dict[str, Any]]:
         """Reads all valid traces from a JSONL file."""

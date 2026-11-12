@@ -1,0 +1,42 @@
+{
+  "timestamp": "2026-10-28 16:28:14",
+  "config_path": "configs/default.yaml",
+  "config_hash": "431266640859b1be",
+  "vlm_model": "blip2_3b",
+  "llm_model": "Qwen/Qwen2.5-3B-Instruct",
+  "is_mock": true,
+  "datasets": {
+    "scienceqa": {
+      "samples": 10,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline/traces/scienceqa_baseline.jsonl"
+    },
+    "okvqa": {
+      "samples": 10,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline/traces/okvqa_baseline.jsonl"
+    },
+    "vqa_introspect": {
+      "samples": 10,
+      "accuracy": 0.0,
+      "total_score": 0.0,
+      "wall_clock_sec": 0.0,
+      "avg_latency_sec": 0.0,
+      "trace_file": "results/baseline/traces/vqa_introspect_baseline.jsonl"
+    },
+    "math": {
+      "samples": 10,
+      "accuracy": 20.0,
+      "total_score": 2.0,
+      "wall_clock_sec": 0.18,
+      "avg_latency_sec": 0.018,
+      "trace_file": "results/baseline/traces/math_baseline.jsonl"
+    }
+  }
+}
