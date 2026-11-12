@@ -264,3 +264,7 @@ def get_agent(
         cls = VisualAgent
 
     return cls(vlm_client=vlm_client, llm_client=llm_client)
+
+
+get_specialized_agent = get_agent
+

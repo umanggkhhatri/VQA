@@ -48,13 +48,15 @@ show_help() {
     echo -e "  ./run_tests.sh [COMMAND / OPTION]"
     echo ""
     echo -e "${BOLD}COMMANDS:${RESET}"
-    echo -e "  ${GREEN}all${RESET}               Run all 116 tests across Phases 1 through 5 (Default)"
+    echo -e "  ${GREEN}all${RESET}               Run all 171 tests across Phases 1 through 7 (Default)"
     echo -e "  ${GREEN}1, phase1${RESET}         Run Phase 1: Foundation (31 unit tests)"
     echo -e "  ${GREEN}2, phase2${RESET}         Run Phase 2: Backbones & Baselines (15 unit tests)"
     echo -e "  ${GREEN}3, phase3${RESET}         Run Phase 3: Specialist Agents & MVKB (18 unit tests)"
     echo -e "  ${GREEN}4, phase4${RESET}         Run Phase 4: Graph-of-Thought & Novelty Gate (18 unit tests)"
     echo -e "  ${GREEN}5, phase5${RESET}         Run Phase 5: Cross-Modal Verifier & Failure Memory (15 unit tests)"
-    echo -e "  ${GREEN}integration${RESET}       Run all cross-phase integration tests (19 tests)"
+    echo -e "  ${GREEN}6, phase6${RESET}         Run Phase 6: RL Env, State Encoder, Action Masking (23 unit tests)"
+    echo -e "  ${GREEN}7, phase7${RESET}         Run Phase 7: PPO Controller, Hierarchical Policy & Reward Engine (26 unit tests)"
+    echo -e "  ${GREEN}integration${RESET}       Run all cross-phase integration tests (25 tests)"
     echo -e "  ${GREEN}python${RESET}            Run the interactive Python test runner (scripts/run_all_tests.py)"
     echo ""
     echo -e "${BOLD}OPTIONS:${RESET}"
@@ -133,12 +135,26 @@ case "${TARGET}" in
     5|phase5)
         run_pytest_suite "Phase 5: Cross-Modal Verifier & Failure Memory Suite" "tests/test_verifier.py"
         ;;
+    6|phase6)
+        run_pytest_suite "Phase 6: RL Environment & State Observer Suite" \
+            "tests/test_action_mask.py" \
+            "tests/test_state_encoder.py" \
+            "tests/test_env_smoke.py"
+        ;;
+    7|phase7)
+        run_pytest_suite "Phase 7: PPO Controller, Policy & Reward Engine Suite" \
+            "tests/test_reward.py" \
+            "tests/test_policy.py" \
+            "tests/test_ppo_training.py"
+        ;;
     integration)
         run_pytest_suite "Cross-Phase End-to-End Integration Suite" \
             "tests/test_integration_phase1_phase2.py" \
             "tests/test_phase3_integration.py" \
             "tests/test_integration_phase4.py" \
-            "tests/test_integration_phase5.py"
+            "tests/test_integration_phase5.py" \
+            "tests/test_integration_phase6.py" \
+            "tests/test_integration_phase7.py"
         ;;
     python)
         "${PYTHON_BIN}" scripts/run_all_tests.py "${EXTRA_ARGS[@]}"
@@ -150,14 +166,24 @@ case "${TARGET}" in
         run_pytest_suite "3. Phase 3: Specialist Agents & MVKB" "tests/test_phase3_unit.py"
         run_pytest_suite "4. Phase 4: Graph-of-Thought & Novelty Gate" "tests/test_got.py" "tests/test_novelty.py"
         run_pytest_suite "5. Phase 5: Cross-Modal Verifier & Failure Memory" "tests/test_verifier.py"
-        run_pytest_suite "6. Cross-Phase End-to-End Integration Suites" \
+        run_pytest_suite "6. Phase 6: RL Env, State Encoder & Action Space" \
+            "tests/test_action_mask.py" \
+            "tests/test_state_encoder.py" \
+            "tests/test_env_smoke.py"
+        run_pytest_suite "7. Phase 7: PPO Controller, Policy & Mathematical Reward Engine" \
+            "tests/test_reward.py" \
+            "tests/test_policy.py" \
+            "tests/test_ppo_training.py"
+        run_pytest_suite "8. Cross-Phase End-to-End Integration Suites" \
             "tests/test_integration_phase1_phase2.py" \
             "tests/test_phase3_integration.py" \
             "tests/test_integration_phase4.py" \
-            "tests/test_integration_phase5.py"
+            "tests/test_integration_phase5.py" \
+            "tests/test_integration_phase6.py" \
+            "tests/test_integration_phase7.py"
 
         echo -e "${BOLD}${GREEN}==============================================================================${RESET}"
-        echo -e "${BOLD}${GREEN}     🎉 ALL 118 TESTS ACROSS ALL PHASES PASSED WITH ZERO REGRESSIONS!        ${RESET}"
+        echo -e "${BOLD}${GREEN}     🎉 ALL 171 TESTS ACROSS ALL PHASES PASSED WITH ZERO REGRESSIONS!        ${RESET}"
         echo -e "${BOLD}${GREEN}==============================================================================${RESET}"
         ;;
     *)
