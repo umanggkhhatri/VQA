@@ -17,6 +17,8 @@ import os
 import sys
 import logging
 
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("download_models")
 
@@ -27,10 +29,13 @@ VLM_MODEL       = "Salesforce/blip2-flan-t5-xl"
 
 
 def set_cache(cache_dir: str):
-    os.environ["HF_HOME"]              = cache_dir
+    # Disable hf_xet to prevent transient CAS reconstruction / middleware failures
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
+    os.environ["HF_HOME"] = cache_dir
+    os.environ["HF_HUB_CACHE"] = cache_dir
     os.environ["HUGGINGFACE_HUB_CACHE"] = cache_dir
-    os.environ["TRANSFORMERS_CACHE"]   = cache_dir
-    logger.info(f"HF cache set to: {cache_dir}")
+    os.environ["TRANSFORMERS_CACHE"] = cache_dir
+    logger.info(f"HF cache set to: {cache_dir} (HF_HUB_DISABLE_XET=1)")
 
 
 def download_embedder(cache_dir: str):
