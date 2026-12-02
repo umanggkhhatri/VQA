@@ -5,6 +5,7 @@
 # HOW TO USE (inside a GPU node via srun or sbatch):
 #   bash run_on_cluster.sh              # Run real model tests on GPU
 #   bash run_on_cluster.sh unit         # Run full unit & integration suite
+#   bash run_on_cluster.sh walkthrough  # Step-by-step sample inspection on real models & dataset
 #   bash run_on_cluster.sh baseline     # Run baseline evaluation on uploaded datasets
 #   bash run_on_cluster.sh all          # Run unit tests + real model tests
 # =============================================================================
@@ -60,6 +61,16 @@ if [[ "${MODE}" == "real" || "${MODE}" == "all" ]]; then
         --vlm blip2_3b \
         --llm qwen2.5-3b \
         --embedder all-MiniLM-L6-v2
+    echo ""
+fi
+
+if [[ "${MODE}" == "walkthrough" ]]; then
+    echo ">>> Running Step-by-Step Pipeline Inspection on 1 Sample..."
+    shift || true
+    "${PYTHON}" scripts/inspect_pipeline_sample.py \
+        --device cuda:0 \
+        --dataset "${1:-scienceqa}" \
+        --sample-idx "${2:-0}"
     echo ""
 fi
 
