@@ -284,9 +284,13 @@ def _log_round(
     ver = step_info.get("verification", {})
     failures = step_info.get("failures", [])
     rep.subheader("6. Stage J (Cross-Modal Verifier) & Stage K (Failure Memory)")
+    node_vs = ver.get("node_visual_support", {})
+    node_vc = ver.get("contradiction", {})
+    avg_vs = float(np.mean(list(node_vs.values()))) if node_vs else 0.0
+    avg_vc = float(np.mean(list(node_vc.values()))) if node_vc else 0.0
     rep.log(
-        f"  Visual Support={ver.get('visual_support', 0.0):.4f} | "
-        f"Visual Contradiction={ver.get('visual_contradiction', 0.0):.4f} | "
+        f"  Avg Visual Support={avg_vs:.4f} | "
+        f"Avg Visual Contradiction={avg_vc:.4f} | "
         f"Answer Consistency={ver.get('answer_consistency', 0.0):.4f}"
     )
     faith_str = ", ".join(f"{c}: {f:.4f}" for c, f in env.current_faithfulness.items())
@@ -420,6 +424,17 @@ def run_walkthrough(args: argparse.Namespace) -> None:
 
         t_start = time.time()
         state, info = env.reset(sample=sample, seed=args.seed)
+
+        # Force lazy init on LLM & embedder too so actual mock/real status is observable
+        if not args.mock:
+            vlm._init_model()
+            llm._init_model()
+            embedder._init_model()
+        rep.subheader("Active Backbone Status (verified post-init)")
+        rep.log(f"  VLM ({vlm.model_path}): {'MOCK FALLBACK' if vlm.mock else f'REAL ({vlm.device})'}")
+        rep.log(f"  LLM ({llm.model_path}): {'MOCK FALLBACK' if llm.mock else f'REAL ({llm.device})'}")
+        rep.log(f"  Embedder ({embedder.model_name}): {'MOCK FALLBACK' if embedder.mock else 'REAL'}")
+
         _log_initialization(rep, env, state, info)
 
         done = False
@@ -497,7 +512,7 @@ def main() -> None:
     parser.add_argument("--out-file", default=None, help="Path for saved human-readable report")
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.WARNING, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     run_walkthrough(args)
 
 
