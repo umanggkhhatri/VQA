@@ -80,63 +80,52 @@ class LLMClient:
 
         if self.is_openai:
             if not self.api_key.startswith("sk-"):
-                logger.info("OpenAI API key missing or invalid. Utilizing mock fallback.")
-                self.mock = True
-                return
-            try:
-                from openai import OpenAI
+                raise ValueError(
+                    "OpenAI API key is missing or invalid (must start with 'sk-')."
+                )
+            from openai import OpenAI
 
-                self.openai_client = OpenAI(api_key=self.api_key)
-                logger.info(f"✓ OpenAI client initialized with model '{self.model_path}'.")
-            except Exception as e:
-                logger.info(f"OpenAI client error ({e}). Switching to mock.")
-                self.mock = True
+            self.openai_client = OpenAI(api_key=self.api_key)
+            logger.info(f"✓ OpenAI client initialized with model '{self.model_path}'.")
             return
 
         # Local HuggingFace model
-        try:
-            import torch
-            from transformers import AutoModelForCausalLM, AutoTokenizer
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
 
-            logger.info(f"Loading Local LLM [{self.choice}]: {self.model_path} on {self.device}")
+        logger.info(f"Loading Local LLM [{self.choice}]: {self.model_path} on {self.device}")
 
-            self.tokenizer = AutoTokenizer.from_pretrained(
-                self.model_path, trust_remote_code=True
-            )
+        self.tokenizer = AutoTokenizer.from_pretrained(
+            self.model_path, trust_remote_code=True
+        )
 
-            load_kw: Dict[str, Any] = {
-                "low_cpu_mem_usage": True,
-                "trust_remote_code": True,
-            }
-            if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
-                load_kw["torch_dtype"] = torch.float16
+        load_kw: Dict[str, Any] = {
+            "low_cpu_mem_usage": True,
+            "trust_remote_code": True,
+        }
+        if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
+            load_kw["torch_dtype"] = torch.float16
 
-            if str(self.device).startswith("cuda"):
-                dev_idx = 0
-                if ":" in str(self.device):
-                    try:
-                        dev_idx = int(str(self.device).split(":")[1])
-                    except (ValueError, IndexError):
-                        dev_idx = 0
-                # Pin entire model to single target GPU to avoid multi-GPU sharding fragmentation
-                load_kw["device_map"] = {"": dev_idx}
-            else:
-                load_kw["device_map"] = None
+        if str(self.device).startswith("cuda"):
+            dev_idx = 0
+            if ":" in str(self.device):
+                try:
+                    dev_idx = int(str(self.device).split(":")[1])
+                except (ValueError, IndexError):
+                    dev_idx = 0
+            # Pin entire model to single target GPU to avoid multi-GPU sharding fragmentation
+            load_kw["device_map"] = {"": dev_idx}
+        else:
+            load_kw["device_map"] = None
 
-            self.model = AutoModelForCausalLM.from_pretrained(self.model_path, **load_kw)
+        self.model = AutoModelForCausalLM.from_pretrained(self.model_path, **load_kw)
 
-            if load_kw.get("device_map") is None and self.device != "cpu":
-                self.model = self.model.to(self.device)
+        if load_kw.get("device_map") is None and self.device != "cpu":
+            self.model = self.model.to(self.device)
 
-            self.model.eval()
-            self.model.requires_grad_(False)
-            logger.info(f"✓ Local LLM {self.choice} successfully loaded and frozen.")
-
-        except Exception as e:
-            logger.info(f"Local LLM weights not loaded ({e}). Switching to mock LLM engine.")
-            self.model = None
-            self.tokenizer = None
-            self.mock = True
+        self.model.eval()
+        self.model.requires_grad_(False)
+        logger.info(f"✓ Local LLM {self.choice} successfully loaded and frozen.")
 
     def complete(
         self,
@@ -155,70 +144,60 @@ class LLMClient:
             return self._mock_complete(prompt, max_tokens=max_tokens)
 
         # 1. OpenAI Path
-        if self.is_openai and self.openai_client is not None:
-            try:
-                response = self.openai_client.chat.completions.create(
-                    model=self.model_path,
-                    messages=[{"role": "user", "content": prompt}],
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    stop=stop,
-                )
-                text = response.choices[0].message.content or ""
-                return text.strip()
-            except Exception as e:
-                logger.warning(f"OpenAI completion error ({e}). Using mock fallback.")
-                return self._mock_complete(prompt, max_tokens=max_tokens)
+        if self.is_openai:
+            if self.openai_client is None:
+                raise RuntimeError("OpenAI client is not initialized.")
+            response = self.openai_client.chat.completions.create(
+                model=self.model_path,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=max_tokens,
+                temperature=temperature,
+                stop=stop,
+            )
+            text = response.choices[0].message.content or ""
+            return text.strip()
 
         # 2. Local Model Path
-        if self.model is not None and self.tokenizer is not None:
-            try:
-                import torch
+        if self.model is None or self.tokenizer is None:
+            raise RuntimeError(f"Local LLM model/tokenizer failed to initialize for '{self.model_path}'.")
 
-                messages = [{"role": "user", "content": prompt}]
-                if hasattr(self.tokenizer, "apply_chat_template") and getattr(self.tokenizer, "chat_template", None):
-                    try:
-                        formatted_text = self.tokenizer.apply_chat_template(
-                            messages, tokenize=False, add_generation_prompt=True
-                        )
-                    except Exception:
-                        formatted_text = prompt
-                else:
-                    formatted_text = prompt
+        import torch
 
-                target_dev = getattr(self.model, "device", self.device)
-                inputs = self.tokenizer(
-                    formatted_text,
-                    return_tensors="pt",
-                    truncation=True,
-                    max_length=1024,
-                ).to(target_dev)
+        messages = [{"role": "user", "content": prompt}]
+        if hasattr(self.tokenizer, "apply_chat_template") and getattr(self.tokenizer, "chat_template", None):
+            formatted_text = self.tokenizer.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+        else:
+            formatted_text = prompt
 
-                gen_kw: Dict[str, Any] = {
-                    "max_new_tokens": max_tokens,
-                    "pad_token_id": self.tokenizer.eos_token_id,
-                }
-                if temperature > 0:
-                    gen_kw["temperature"] = float(temperature)
-                    gen_kw["do_sample"] = True
-                else:
-                    gen_kw["do_sample"] = False
-                    gen_kw["temperature"] = None
-                    gen_kw["top_p"] = None
-                    gen_kw["top_k"] = None
+        target_dev = getattr(self.model, "device", self.device)
+        inputs = self.tokenizer(
+            formatted_text,
+            return_tensors="pt",
+            truncation=True,
+            max_length=1024,
+        ).to(target_dev)
 
-                with torch.no_grad():
-                    outputs = self.model.generate(**inputs, **gen_kw)
+        gen_kw: Dict[str, Any] = {
+            "max_new_tokens": max_tokens,
+            "pad_token_id": self.tokenizer.eos_token_id,
+        }
+        if temperature > 0:
+            gen_kw["temperature"] = float(temperature)
+            gen_kw["do_sample"] = True
+        else:
+            gen_kw["do_sample"] = False
+            gen_kw["temperature"] = None
+            gen_kw["top_p"] = None
+            gen_kw["top_k"] = None
 
-                generated = outputs[0][inputs.input_ids.shape[1] :]
-                response_str = self.tokenizer.decode(generated, skip_special_tokens=True)
-                return response_str.strip()
+        with torch.no_grad():
+            outputs = self.model.generate(**inputs, **gen_kw)
 
-            except Exception as e:
-                logger.warning(f"Local LLM completion error ({e}). Using mock fallback.")
-                return self._mock_complete(prompt, max_tokens=max_tokens)
-
-        return self._mock_complete(prompt, max_tokens=max_tokens)
+        generated = outputs[0][inputs.input_ids.shape[1] :]
+        response_str = self.tokenizer.decode(generated, skip_special_tokens=True)
+        return response_str.strip()
 
     # Method alias for explicit llm_complete caller patterns
     llm_complete = complete

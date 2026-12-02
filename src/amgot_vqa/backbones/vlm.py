@@ -88,96 +88,87 @@ class VLMClient:
             logger.info(f"VLMClient initialized in mock mode for family '{self.model_family}'.")
             return
 
-        try:
-            import torch
-            from transformers import AutoProcessor
+        import torch
+        from transformers import AutoProcessor
 
-            logger.info(f"Loading VLM [{self.model_family}]: {self.model_path} on {self.device}")
+        logger.info(f"Loading VLM [{self.model_family}]: {self.model_path} on {self.device}")
 
-            load_kw: Dict[str, Any] = {"low_cpu_mem_usage": True}
+        load_kw: Dict[str, Any] = {"low_cpu_mem_usage": True}
 
-            if self.load_in_8bit:
-                from transformers import BitsAndBytesConfig
+        if self.load_in_8bit:
+            from transformers import BitsAndBytesConfig
 
-                load_kw["quantization_config"] = BitsAndBytesConfig(
-                    load_in_8bit=True,
-                    llm_int8_threshold=6.0,
-                )
-                if str(self.device).startswith("cuda"):
-                    dev_idx = 0
-                    if ":" in str(self.device):
-                        try:
-                            dev_idx = int(str(self.device).split(":")[1])
-                        except (ValueError, IndexError):
-                            dev_idx = 0
-                    load_kw["device_map"] = {"": dev_idx}
-                else:
-                    load_kw["device_map"] = "auto"
-            else:
-                if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
-                    load_kw["torch_dtype"] = torch.float16
-
-                if str(self.device).startswith("cuda"):
-                    dev_idx = 0
-                    if ":" in str(self.device):
-                        try:
-                            dev_idx = int(str(self.device).split(":")[1])
-                        except (ValueError, IndexError):
-                            dev_idx = 0
-                    # Pin entire composite model to target GPU to prevent multi-GPU fragmentation
-                    load_kw["device_map"] = {"": dev_idx}
-                else:
-                    load_kw["device_map"] = None
-
-            # 1. Load Processor
-            if self.model_family == "blip2":
-                from transformers import Blip2Processor
-
-                self.processor = Blip2Processor.from_pretrained(self.model_path)
-            else:
-                self.processor = AutoProcessor.from_pretrained(self.model_path)
-
-            # 2. Load Model
-            if self.model_family == "blip2":
-                from transformers import Blip2ForConditionalGeneration
-
-                self.model = Blip2ForConditionalGeneration.from_pretrained(
-                    self.model_path, **load_kw
-                )
-            elif self.model_family == "llava":
-                from transformers import LlavaForConditionalGeneration
-
-                self.model = LlavaForConditionalGeneration.from_pretrained(
-                    self.model_path, **load_kw
-                )
-            elif self.model_family == "qwen2_vl":
-                try:
-                    from transformers import Qwen2VLForConditionalGeneration
-
-                    self.model = Qwen2VLForConditionalGeneration.from_pretrained(
-                        self.model_path, **load_kw
-                    )
-                except ImportError:
-                    from transformers import AutoModelForVision2Seq
-
-                    self.model = AutoModelForVision2Seq.from_pretrained(
-                        self.model_path, **load_kw
-                    )
-
-            if load_kw.get("device_map") is None and self.device != "cpu":
-                self.model = self.model.to(self.device)
-
-            self.model.eval()
-            self.model.requires_grad_(False)
-            logger.info(f"✓ VLM {self.model_family} successfully loaded and frozen.")
-
-        except Exception as e:
-            logger.info(
-                f"VLM real weights not loaded ({e}). Switching to deterministic mock VLM engine."
+            load_kw["quantization_config"] = BitsAndBytesConfig(
+                load_in_8bit=True,
+                llm_int8_threshold=6.0,
             )
-            self.model = None
-            self.processor = None
-            self.mock = True
+            if str(self.device).startswith("cuda"):
+                dev_idx = 0
+                if ":" in str(self.device):
+                    try:
+                        dev_idx = int(str(self.device).split(":")[1])
+                    except (ValueError, IndexError):
+                        dev_idx = 0
+                load_kw["device_map"] = {"": dev_idx}
+            else:
+                load_kw["device_map"] = "auto"
+        else:
+            if self.device in ("cuda", "mps") or str(self.device).startswith("cuda"):
+                load_kw["torch_dtype"] = torch.float16
+
+            if str(self.device).startswith("cuda"):
+                dev_idx = 0
+                if ":" in str(self.device):
+                    try:
+                        dev_idx = int(str(self.device).split(":")[1])
+                    except (ValueError, IndexError):
+                        dev_idx = 0
+                # Pin entire composite model to target GPU to prevent multi-GPU fragmentation
+                load_kw["device_map"] = {"": dev_idx}
+            else:
+                load_kw["device_map"] = None
+
+        # 1. Load Processor
+        if self.model_family == "blip2":
+            from transformers import Blip2Processor
+
+            self.processor = Blip2Processor.from_pretrained(self.model_path)
+        else:
+            self.processor = AutoProcessor.from_pretrained(self.model_path)
+
+        # 2. Load Model
+        if self.model_family == "blip2":
+            from transformers import Blip2ForConditionalGeneration
+
+            self.model = Blip2ForConditionalGeneration.from_pretrained(
+                self.model_path, **load_kw
+            )
+        elif self.model_family == "llava":
+            from transformers import LlavaForConditionalGeneration
+
+            self.model = LlavaForConditionalGeneration.from_pretrained(
+                self.model_path, **load_kw
+            )
+        elif self.model_family == "qwen2_vl":
+            try:
+                from transformers import Qwen2VLForConditionalGeneration
+
+                self.model = Qwen2VLForConditionalGeneration.from_pretrained(
+                    self.model_path, **load_kw
+                )
+            except ImportError:
+                from transformers import AutoModelForVision2Seq
+
+                self.model = AutoModelForVision2Seq.from_pretrained(
+                    self.model_path, **load_kw
+                )
+
+        if load_kw.get("device_map") is None and self.device != "cpu":
+            self.model = self.model.to(self.device)
+
+        self.model.eval()
+        self.model.requires_grad_(False)
+        logger.info(f"✓ VLM {self.model_family} successfully loaded and frozen.")
 
     def generate(
         self,
@@ -193,148 +184,150 @@ class VLMClient:
         """
         self._init_model()
 
-        if self.mock or self.model is None or self.processor is None:
+        if self.mock:
             return self._mock_generate(image, prompt, top_k=top_k)
 
-        try:
-            import torch
-            import torch.nn.functional as F
+        if self.model is None or self.processor is None:
+            raise RuntimeError(
+                f"VLM model/processor failed to initialize for '{self.model_path}'."
+            )
 
-            # If image is None, create a blank image for VLM processing
-            target_image = image
-            if target_image is None:
-                target_image = Image.new("RGB", (224, 224), color=(128, 128, 128))
-            elif not isinstance(target_image, Image.Image):
-                if hasattr(target_image, "convert"):
-                    target_image = target_image.convert("RGB")
-                elif isinstance(target_image, np.ndarray):
-                    target_image = Image.fromarray(target_image).convert("RGB")
+        import torch
+        import torch.nn.functional as F
 
-            # -------------------------------------------------------------
-            # Family-specific generation
-            # -------------------------------------------------------------
-            if self.model_family == "blip2":
-                clean_prompt = prompt.strip()
-                # BLIP-2 expects concise VQA prompt. Extract core question if wrapped in agent instructions
-                if "Question to investigate:" in clean_prompt:
-                    q_part = clean_prompt.split("Question to investigate:")[1].split("\n")[0].strip()
-                    clean_prompt = f"Question: {q_part} Answer:"
-                elif "Question:" not in clean_prompt and "question" not in clean_prompt.lower():
-                    clean_prompt = f"Question: {clean_prompt} Answer:"
-                else:
-                    first_line = clean_prompt.split("\n")[0].strip()
-                    clean_prompt = first_line if "Answer:" in first_line else f"{first_line} Answer:"
+        # If image is None, create a blank image for VLM processing
+        target_image = image
+        if target_image is None:
+            target_image = Image.new("RGB", (224, 224), color=(128, 128, 128))
+        elif not isinstance(target_image, Image.Image):
+            if hasattr(target_image, "convert"):
+                target_image = target_image.convert("RGB")
+            elif isinstance(target_image, np.ndarray):
+                target_image = Image.fromarray(target_image).convert("RGB")
 
-                inputs = self.processor(
-                    images=target_image,
-                    text=clean_prompt,
-                    return_tensors="pt",
-                    truncation=True,
-                    max_length=128,
-                )
-                target_dev = getattr(self.model, "device", None)
-                if target_dev is None or str(target_dev) == "meta":
-                    dev_idx = 0
-                    if str(self.device).startswith("cuda") and ":" in str(self.device):
-                        try:
-                            dev_idx = int(str(self.device).split(":")[1])
-                        except (ValueError, IndexError):
-                            dev_idx = 0
-                    target_dev = torch.device(f"cuda:{dev_idx}" if str(self.device).startswith("cuda") else self.device)
-                inputs = {
-                    k: (
-                        v.to(target_dev).half()
-                        if v.dtype == torch.float32 and str(target_dev).startswith("cuda")
-                        else v.to(target_dev)
-                    )
-                    for k, v in inputs.items()
-                }
-                with torch.no_grad():
-                    out = self.model.generate(
-                        **inputs,
-                        num_beams=max(top_k, 2),
-                        num_return_sequences=top_k,
-                        max_new_tokens=min(max_new_tokens, 64),
-                        output_scores=True,
-                        return_dict_in_generate=True,
-                    )
-                seqs = out.sequences
-
-            elif self.model_family == "llava":
-                conv = [
-                    {
-                        "role": "user",
-                        "content": [{"type": "image"}, {"type": "text", "text": prompt}],
-                    }
-                ]
-                formatted_prompt = self.processor.apply_chat_template(
-                    conv, add_generation_prompt=True
-                )
-                target_dev = getattr(self.model, "device", self.device)
-                inputs = self.processor(
-                    images=target_image, text=formatted_prompt, return_tensors="pt"
-                ).to(target_dev)
-                with torch.no_grad():
-                    out = self.model.generate(
-                        **inputs,
-                        num_beams=max(top_k, 2),
-                        num_return_sequences=top_k,
-                        max_new_tokens=min(max_new_tokens, 64),
-                        output_scores=True,
-                        return_dict_in_generate=True,
-                    )
-                seqs = out.sequences[:, inputs["input_ids"].shape[1] :]
-
-            elif self.model_family == "qwen2_vl":
-                messages = [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "image": target_image},
-                            {"type": "text", "text": prompt},
-                        ],
-                    }
-                ]
-                formatted_text = self.processor.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True
-                )
-                target_dev = getattr(self.model, "device", self.device)
-                inputs = self.processor(
-                    text=[formatted_text], images=[target_image], return_tensors="pt"
-                ).to(target_dev)
-                with torch.no_grad():
-                    out = self.model.generate(
-                        **inputs,
-                        num_beams=max(top_k, 2),
-                        num_return_sequences=top_k,
-                        max_new_tokens=min(max_new_tokens, 64),
-                        output_scores=True,
-                        return_dict_in_generate=True,
-                    )
-                seqs = out.sequences[:, inputs["input_ids"].shape[1] :]
-
-            # Calibrate confidence scores
-            if hasattr(out, "sequences_scores") and out.sequences_scores is not None:
-                scores = F.softmax(out.sequences_scores.float().cpu(), dim=0).tolist()
+        # -------------------------------------------------------------
+        # Family-specific generation
+        # -------------------------------------------------------------
+        if self.model_family == "blip2":
+            clean_prompt = prompt.strip()
+            # BLIP-2 expects concise VQA prompt. Extract core question if wrapped in agent instructions
+            if "Question to investigate:" in clean_prompt:
+                q_part = clean_prompt.split("Question to investigate:")[1].split("\n")[0].strip()
+                clean_prompt = f"Question: {q_part} Answer:"
+            elif "Question:" not in clean_prompt and "question" not in clean_prompt.lower():
+                clean_prompt = f"Question: {clean_prompt} Answer:"
             else:
-                scores = [1.0 / top_k] * top_k
+                first_line = clean_prompt.split("\n")[0].strip()
+                clean_prompt = first_line if "Answer:" in first_line else f"{first_line} Answer:"
 
-            answers = self.processor.batch_decode(seqs, skip_special_tokens=True)
-            results = [(a.strip().lower(), float(s)) for a, s in zip(answers, scores)]
-            results = [(a, s) for a, s in results if a.strip()]
+            inputs = self.processor(
+                images=target_image,
+                text=clean_prompt,
+                return_tensors="pt",
+                truncation=True,
+                max_length=128,
+            )
+            target_dev = getattr(self.model, "device", None)
+            if target_dev is None or str(target_dev) == "meta":
+                dev_idx = 0
+                if str(self.device).startswith("cuda") and ":" in str(self.device):
+                    try:
+                        dev_idx = int(str(self.device).split(":")[1])
+                    except (ValueError, IndexError):
+                        dev_idx = 0
+                target_dev = torch.device(f"cuda:{dev_idx}" if str(self.device).startswith("cuda") else self.device)
+            inputs = {
+                k: (
+                    v.to(target_dev).half()
+                    if v.dtype == torch.float32 and str(target_dev).startswith("cuda")
+                    else v.to(target_dev)
+                )
+                for k, v in inputs.items()
+            }
+            with torch.no_grad():
+                out = self.model.generate(
+                    **inputs,
+                    num_beams=max(top_k, 2),
+                    num_return_sequences=top_k,
+                    max_new_tokens=min(max_new_tokens, 64),
+                    output_scores=True,
+                    return_dict_in_generate=True,
+                )
+            seqs = out.sequences
 
-            if not results:
-                return [("unknown", 1.0 / top_k)] * top_k
+        elif self.model_family == "llava":
+            conv = [
+                {
+                    "role": "user",
+                    "content": [{"type": "image"}, {"type": "text", "text": prompt}],
+                }
+            ]
+            formatted_prompt = self.processor.apply_chat_template(
+                conv, add_generation_prompt=True
+            )
+            target_dev = getattr(self.model, "device", self.device)
+            inputs = self.processor(
+                images=target_image, text=formatted_prompt, return_tensors="pt"
+            ).to(target_dev)
+            with torch.no_grad():
+                out = self.model.generate(
+                    **inputs,
+                    num_beams=max(top_k, 2),
+                    num_return_sequences=top_k,
+                    max_new_tokens=min(max_new_tokens, 64),
+                    output_scores=True,
+                    return_dict_in_generate=True,
+                )
+            seqs = out.sequences[:, inputs["input_ids"].shape[1] :]
 
-            # Normalize scores to sum to 1.0
-            total_sc = sum(s for _, s in results)
-            if total_sc > 0:
-                results = [(a, s / total_sc) for a, s in results]
-            return results
+        elif self.model_family == "qwen2_vl":
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "image", "image": target_image},
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ]
+            formatted_text = self.processor.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True
+            )
+            target_dev = getattr(self.model, "device", self.device)
+            inputs = self.processor(
+                text=[formatted_text], images=[target_image], return_tensors="pt"
+            ).to(target_dev)
+            with torch.no_grad():
+                out = self.model.generate(
+                    **inputs,
+                    num_beams=max(top_k, 2),
+                    num_return_sequences=top_k,
+                    max_new_tokens=min(max_new_tokens, 64),
+                    output_scores=True,
+                    return_dict_in_generate=True,
+                )
+            seqs = out.sequences[:, inputs["input_ids"].shape[1] :]
 
-        except Exception as e:
-            logger.warning(f"VLM inference exception ({e}). Utilizing fallback.")
-            return self._mock_generate(image, prompt, top_k=top_k)
+        # Calibrate confidence scores
+        if hasattr(out, "sequences_scores") and out.sequences_scores is not None:
+            scores = F.softmax(out.sequences_scores.float().cpu(), dim=0).tolist()
+        else:
+            scores = [1.0 / top_k] * top_k
+
+        answers = self.processor.batch_decode(seqs, skip_special_tokens=True)
+        results = [(a.strip().lower(), float(s)) for a, s in zip(answers, scores)]
+        results = [(a, s) for a, s in results if a.strip()]
+
+        if not results:
+            raise RuntimeError(
+                f"VLM '{self.model_path}' generated empty output for prompt: {prompt[:80]!r}"
+            )
+
+        # Normalize scores to sum to 1.0
+        total_sc = sum(s for _, s in results)
+        if total_sc > 0:
+            results = [(a, s / total_sc) for a, s in results]
+        return results
 
     # Method alias for explicit vlm_generate caller patterns
     vlm_generate = generate

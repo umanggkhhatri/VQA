@@ -17,35 +17,11 @@ import json
 import logging
 import os
 from pathlib import Path
-import socket
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from ..core.types import Sample
 
 logger = logging.getLogger("AMGoT-VQA.Datasets")
-
-_NETWORK_AVAILABLE: Optional[bool] = None
-
-
-def _has_network_access() -> bool:
-    """Checks whether outbound network access to HuggingFace is reachable."""
-    global _NETWORK_AVAILABLE
-    if _NETWORK_AVAILABLE is not None:
-        return _NETWORK_AVAILABLE
-    if (
-        os.environ.get("HF_HUB_OFFLINE") == "1"
-        or os.environ.get("TRANSFORMERS_OFFLINE") == "1"
-        or os.environ.get("HF_DATASETS_OFFLINE") == "1"
-    ):
-        _NETWORK_AVAILABLE = False
-        return False
-    try:
-        s = socket.create_connection(("huggingface.co", 443), timeout=0.5)
-        s.close()
-        _NETWORK_AVAILABLE = True
-    except (OSError, socket.timeout):
-        _NETWORK_AVAILABLE = False
-    return _NETWORK_AVAILABLE
 
 
 def _resolve_data_dir(data_dir: Optional[Union[str, Path]]) -> Optional[Path]:
@@ -54,11 +30,9 @@ def _resolve_data_dir(data_dir: Optional[Union[str, Path]]) -> Optional[Path]:
     return Path(effective) if effective else None
 
 
-def _can_try_hf_datasets() -> bool:
-    """Returns True if HuggingFace datasets may be loaded (online or offline cache)."""
-    if os.environ.get("AMGOT_OFFLINE_SYNTHETIC") == "1":
-        return False
-    return _has_network_access() or os.environ.get("HF_DATASETS_OFFLINE") == "1"
+def _is_synthetic_mode() -> bool:
+    """Returns True only when synthetic offline fixtures are explicitly requested."""
+    return os.environ.get("AMGOT_OFFLINE_SYNTHETIC") == "1"
 
 
 def _load_hf_disk_dataset(
@@ -76,13 +50,10 @@ def _load_hf_disk_dataset(
             (disk_path / "dataset_info.json").is_file()
             or (disk_path / "state.json").is_file()
         ):
-            try:
-                from datasets import load_from_disk  # type: ignore
+            from datasets import load_from_disk  # type: ignore
 
-                logger.info(f"Loading pre-saved offline dataset from {disk_path}")
-                return load_from_disk(str(disk_path))
-            except Exception as e:
-                logger.warning(f"Error loading disk dataset at {disk_path}: {e}")
+            logger.info(f"Loading pre-saved offline dataset from {disk_path}")
+            return load_from_disk(str(disk_path))
     return None
 
 
@@ -229,16 +200,12 @@ def _load_local_json_samples(
     local_path = base_dir / f"{ds_key}_{split}.json"
     if not local_path.is_file():
         return None
-    try:
-        with open(local_path, "r", encoding="utf-8") as f:
-            raw_data = json.load(f)
-        samples = [Sample(**item) for item in raw_data[:target_count]]
-        if require_full_count and len(samples) < target_count:
-            return None
-        return samples
-    except Exception as e:
-        logger.warning(f"Error reading local {ds_key} JSON: {e}")
-    return None
+    with open(local_path, "r", encoding="utf-8") as f:
+        raw_data = json.load(f)
+    samples = [Sample(**item) for item in raw_data[:target_count]]
+    if require_full_count and len(samples) < target_count:
+        return None
+    return samples
 
 
 def _convert_hf_records(
@@ -263,12 +230,14 @@ def _load_from_disk_or_hub(
     hub_specs: List[tuple],
     mapper: Callable[[int, Dict[str, Any]], Sample],
     require_full_json: bool = False,
-) -> Optional[List[Sample]]:
+) -> List[Sample]:
     """
     Unified loader order:
     1. Local JSON file in data_dir / AMGOT_DATA_DIR
     2. Pre-saved Arrow dataset (`save_to_disk`) in data_dir / AMGOT_DATA_DIR
     3. HuggingFace Hub (or offline HF cache when HF_DATASETS_OFFLINE=1)
+
+    Raises RuntimeError (or the underlying dataset/IO error) if loading fails.
     """
     target_count = max_samples if max_samples is not None else 100
     base_dir = _resolve_data_dir(data_dir)
@@ -282,26 +251,34 @@ def _load_from_disk_or_hub(
     disk_ds = _load_hf_disk_dataset(base_dir, ds_key, split)
     if disk_ds is not None:
         samples = _convert_hf_records(disk_ds, mapper, max_samples)
-        if samples:
-            return samples
-
-    if _can_try_hf_datasets():
-        try:
-            from datasets import load_dataset as hf_load_dataset  # type: ignore
-
-            for repo_id, hub_split in hub_specs:
-                try:
-                    hf_ds = hf_load_dataset(repo_id, split=hub_split)
-                    samples = _convert_hf_records(hf_ds, mapper, max_samples)
-                    if samples:
-                        return samples
-                except Exception as inner_e:
-                    logger.debug(f"HF dataset {repo_id} ({hub_split}) unavailable: {inner_e}")
-        except Exception as e:
-            logger.info(
-                f"{ds_key} HuggingFace loading bypassed/unavailable ({e}). Using offline benchmark suite."
+        if not samples:
+            raise RuntimeError(
+                f"Disk dataset for '{ds_key}' (split='{split}') at '{base_dir}' produced 0 samples."
             )
-    return None
+        return samples
+
+    from datasets import load_dataset as hf_load_dataset  # type: ignore
+
+    errors: List[str] = []
+    last_exc: Optional[Exception] = None
+    for repo_id, hub_split in hub_specs:
+        try:
+            hf_ds = hf_load_dataset(repo_id, split=hub_split)
+            samples = _convert_hf_records(hf_ds, mapper, max_samples)
+            if samples:
+                return samples
+            errors.append(f"{repo_id} (split={hub_split}): returned 0 samples")
+        except Exception as e:
+            last_exc = e
+            errors.append(f"{repo_id} (split={hub_split}): {e}")
+
+    msg = (
+        f"Failed to load dataset '{ds_key}' (split='{split}') from local data_dir={base_dir} "
+        f"or HuggingFace Hub: {'; '.join(errors)}"
+    )
+    if last_exc is not None:
+        raise RuntimeError(msg) from last_exc
+    raise RuntimeError(msg)
 
 
 def load_scienceqa(
@@ -310,11 +287,11 @@ def load_scienceqa(
     data_dir: Optional[Union[str, Path]] = None,
 ) -> List[Sample]:
     """
-    Loads ScienceQA samples.
-    Attempts local json / pre-saved Arrow disk dataset / HuggingFace,
-    falling back to synthetic generator for sandboxed/offline environments.
+    Loads ScienceQA samples from local json / pre-saved Arrow disk dataset / HuggingFace.
     """
     target_count = max_samples if max_samples is not None else 100
+    if _is_synthetic_mode():
+        return _generate_synthetic_scienceqa(target_count, split)
 
     def _map_scienceqa(i: int, item: Dict[str, Any]) -> Sample:
         choices = item.get("choices", [])
@@ -336,7 +313,7 @@ def load_scienceqa(
             },
         )
 
-    loaded = _load_from_disk_or_hub(
+    return _load_from_disk_or_hub(
         ds_key="scienceqa",
         split=split,
         max_samples=max_samples,
@@ -345,9 +322,6 @@ def load_scienceqa(
         mapper=_map_scienceqa,
         require_full_json=True,
     )
-    if loaded is not None:
-        return loaded
-    return _generate_synthetic_scienceqa(target_count, split)
 
 
 def load_okvqa(
@@ -357,6 +331,9 @@ def load_okvqa(
 ) -> List[Sample]:
     """Loads OK-VQA samples."""
     target_count = max_samples if max_samples is not None else 100
+    if _is_synthetic_mode():
+        return _generate_synthetic_okvqa(target_count, split)
+
     lmms_split = "val2014" if split in ("val", "validation", "val2014") else split
 
     def _map_okvqa(i: int, item: Dict[str, Any]) -> Sample:
@@ -374,7 +351,7 @@ def load_okvqa(
             metadata={"question_id": item.get("question_id", i)},
         )
 
-    loaded = _load_from_disk_or_hub(
+    return _load_from_disk_or_hub(
         ds_key="okvqa",
         split=split,
         max_samples=max_samples,
@@ -385,9 +362,6 @@ def load_okvqa(
         ],
         mapper=_map_okvqa,
     )
-    if loaded is not None:
-        return loaded
-    return _generate_synthetic_okvqa(target_count, split)
 
 
 def load_vqa_introspect(
@@ -397,6 +371,8 @@ def load_vqa_introspect(
 ) -> List[Sample]:
     """Loads VQA-Introspect samples."""
     target_count = max_samples if max_samples is not None else 100
+    if _is_synthetic_mode():
+        return _generate_synthetic_vqa_introspect(target_count, split)
 
     def _map_introspect(i: int, item: Dict[str, Any]) -> Sample:
         return Sample(
@@ -412,7 +388,7 @@ def load_vqa_introspect(
             },
         )
 
-    loaded = _load_from_disk_or_hub(
+    return _load_from_disk_or_hub(
         ds_key="vqa_introspect",
         split=split,
         max_samples=max_samples,
@@ -420,9 +396,6 @@ def load_vqa_introspect(
         hub_specs=[("allenai/vqa-introspect", split)],
         mapper=_map_introspect,
     )
-    if loaded is not None:
-        return loaded
-    return _generate_synthetic_vqa_introspect(target_count, split)
 
 
 def load_math(
@@ -432,6 +405,8 @@ def load_math(
 ) -> List[Sample]:
     """Loads MATH competition benchmark samples (strictly text-only)."""
     target_count = max_samples if max_samples is not None else 100
+    if _is_synthetic_mode():
+        return _generate_synthetic_math(target_count, split)
 
     def _map_math(i: int, item: Dict[str, Any]) -> Sample:
         return Sample(
@@ -448,7 +423,7 @@ def load_math(
             },
         )
 
-    loaded = _load_from_disk_or_hub(
+    return _load_from_disk_or_hub(
         ds_key="math",
         split=split,
         max_samples=max_samples,
@@ -459,9 +434,6 @@ def load_math(
         ],
         mapper=_map_math,
     )
-    if loaded is not None:
-        return loaded
-    return _generate_synthetic_math(target_count, split)
 
 
 # Registry of supported dataset loaders

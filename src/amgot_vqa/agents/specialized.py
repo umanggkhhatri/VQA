@@ -55,52 +55,35 @@ class _CommonAgentImpl(BaseAgent):
         """Dispatches prompt to VLM or LLM depending on agent capability and input availability."""
         # 1. Prefer VLM for visual agents when an image is present
         if self.role in ("Vis", "Spa", "Cnt", "Sem") and self.vlm_client is not None and image is not None:
-            try:
-                # For VLM backbones (like BLIP-2), pass concise visual question rather than multi-page schema prompt
-                vlm_query = f"Question: {question} Answer:" if question else prompt
-                results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
-                if results and isinstance(results, list):
-                    cand = results[0]
-                    if isinstance(cand, tuple) and len(cand) >= 1:
-                        return str(cand[0])
-                    elif isinstance(cand, Candidate):
-                        return cand.text
-                return str(results)
-            except Exception as e:
-                logger.warning(f"Agent {self.name} VLM execution error: {e}")
+            # For VLM backbones (like BLIP-2), pass concise visual question rather than multi-page schema prompt
+            vlm_query = f"Question: {question} Answer:" if question else prompt
+            results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
+            if results and isinstance(results, list):
+                cand = results[0]
+                if isinstance(cand, tuple) and len(cand) >= 1:
+                    return str(cand[0])
+                elif isinstance(cand, Candidate):
+                    return cand.text
+            return str(results)
 
         # 2. Prefer LLM for reasoning / commonsense or when image is absent
         if self.llm_client is not None:
-            try:
-                out = self.llm_client.complete(prompt, max_tokens=150, temperature=0.0)
-                if out:
-                    return str(out)
-            except Exception as e:
-                logger.warning(f"Agent {self.name} LLM execution error: {e}")
+            out = self.llm_client.complete(prompt, max_tokens=150, temperature=0.0)
+            if not out or not str(out).strip():
+                raise RuntimeError(f"Agent {self.name} LLM returned empty output.")
+            return str(out)
 
-        # 3. Fallback to VLM if LLM was unavailable
+        # 3. Use VLM if LLM is not configured
         if self.vlm_client is not None:
-            try:
-                vlm_query = f"Question: {question} Answer:" if question else prompt
-                results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
-                if results and isinstance(results, list):
-                    cand = results[0]
-                    return str(cand[0]) if isinstance(cand, tuple) else str(cand)
-            except Exception as e:
-                logger.warning(f"Agent {self.name} secondary VLM fallback error: {e}")
+            vlm_query = f"Question: {question} Answer:" if question else prompt
+            results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
+            if results and isinstance(results, list):
+                cand = results[0]
+                return str(cand[0]) if isinstance(cand, tuple) else str(cand)
+            return str(results)
 
-        # 4. Deterministic heuristic fallback
-        return self._heuristic_mock_response(prompt, image)
-
-    def _heuristic_mock_response(self, prompt: str, image: Optional[Any]) -> str:
-        """Deterministic mock response for sandboxed or offline execution."""
-        return (
-            f'{{"claim": "{self.default_claim}", '
-            f'"fact_type": "{"observed_visual" if self.role in ("Vis", "Spa", "Cnt", "Sem") else "inferred_commonsense"}", '
-            f'"observed_visual_facts": ["{self.default_claim}"] if "{self.role}" in ["Vis", "Spa", "Cnt", "Sem"] else [], '
-            f'"inferred_commonsense_facts": ["{self.default_claim}"] if "{self.role}" in ["Com", "Log"] else [], '
-            f'"visual_entities": ["target_object"], '
-            f'"confidence": 0.85}}'
+        raise RuntimeError(
+            f"Agent {self.name} cannot execute: neither vlm_client nor llm_client is configured."
         )
 
     def act(
@@ -262,8 +245,9 @@ def get_agent(
                 cls = c
                 break
     if cls is None:
-        logger.warning(f"Unknown agent '{agent_name_or_role}'. Defaulting to VisualAgent (A_vis).")
-        cls = VisualAgent
+        raise ValueError(
+            f"Unknown agent '{agent_name_or_role}'. Available: {sorted(AGENT_CLASSES.keys())}"
+        )
 
     return cls(vlm_client=vlm_client, llm_client=llm_client)
 

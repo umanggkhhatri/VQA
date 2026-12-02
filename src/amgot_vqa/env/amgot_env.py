@@ -105,7 +105,11 @@ class AMGoTEnv:
         self.action_space_mgr = ActionSpaceManager()
         self.state_encoder = StateEncoder(embedder=self.embedder, fixed_dim=FIXED_STATE_DIM, max_budget=self.max_budget)
         self.dispatcher = ReasoningStepDispatcher(vlm_client=self.vlm, llm_client=self.llm)
-        self.estimator = RelationEstimator(lambda_r=0.5, min_relation_conf=0.5)
+        self.estimator = RelationEstimator(
+            lambda_r=0.5,
+            min_relation_conf=0.5,
+            llm_client=self.llm if not getattr(self.llm, "mock", False) else None,
+        )
         self.provenance_gen = ProvenanceGenerator()
 
         # Action and observation space definitions
@@ -147,7 +151,9 @@ class AMGoTEnv:
             np.random.seed(seed)
 
         if sample is None:
-            # Default mock sample for testing
+            if not getattr(self.vlm, "mock", False) or not getattr(self.llm, "mock", False):
+                raise ValueError("sample must be provided when running AMGoTEnv with real models.")
+            # Default mock sample for unit testing
             img = Image.new("RGB", (64, 64), color="red")
             sample = Sample(
                 id="env_default_sample",
@@ -347,8 +353,14 @@ class AMGoTEnv:
         )
 
         # 8. Stage J: Systematic Cross-Modal Verification
+        from ..verifier.cross_modal import CrossModalVisualJudge
         from ..verifier.faithfulness import FaithfulnessEvaluator
-        verifier = FaithfulnessEvaluator(tau_f=self.tau_f, lambda_c=self.lambda_c)
+        judge = CrossModalVisualJudge(vlm_client=self.vlm, llm_client=self.llm)
+        verifier = FaithfulnessEvaluator(
+            tau_f=self.tau_f,
+            lambda_c=self.lambda_c,
+            visual_judge=judge,
+        )
         v_res = verifier.verify_round(
             graph=self.graph,
             candidates=self.cand_texts,

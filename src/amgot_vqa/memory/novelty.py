@@ -56,7 +56,7 @@ class NoveltyGate:
     ):
         self.tau_d = tau_d
         self.tau_r = tau_r
-        self.embedder = embedder or get_embedder(mock=True)
+        self.embedder = embedder or get_embedder(mock=False)
         self.issue_history: List[str] = []
         self._history_embeddings: Optional[np.ndarray] = None
 

@@ -151,31 +151,27 @@ def initialize_deliberation(
 
         # Score choices using VLM
         if vlm_client is not None and target_question:
-            try:
-                # Query VLM once for answer candidates to avoid multiple forward passes
-                vlm_preds = vlm_client.generate(image=target_image, prompt=target_question, top_k=5)
-                scores = []
-                for cand in candidates:
+            # Query VLM once for answer candidates to avoid multiple forward passes
+            vlm_preds = vlm_client.generate(image=target_image, prompt=target_question, top_k=5)
+            scores = []
+            for cand in candidates:
+                try:
+                    sc = vlm_client.responder_verify(
+                        candidate_text=cand.text,
+                        responder_outputs=vlm_preds,
+                        image=target_image,
+                        question=target_question,
+                    )
+                except TypeError:
                     try:
-                        sc = vlm_client.responder_verify(
-                            candidate_text=cand.text,
-                            responder_outputs=vlm_preds,
-                            image=target_image,
-                            question=target_question,
-                        )
+                        sc = vlm_client.responder_verify(target_image, target_question, cand.text)
                     except TypeError:
-                        try:
-                            sc = vlm_client.responder_verify(target_image, target_question, cand.text)
-                        except TypeError:
-                            sc = vlm_client.responder_verify(cand.text, vlm_preds)
-                    scores.append(float(sc))
-                # If at least one candidate had non-zero agreement, use scores
-                if any(s > 0 for s in scores):
-                    raw_scores = scores
-                else:
-                    raw_scores = [1.0] * len(candidates)
-            except Exception as e:
-                logger.warning(f"Error querying VLM for choice scores: {e}. Falling back to uniform.")
+                        sc = vlm_client.responder_verify(cand.text, vlm_preds)
+                scores.append(float(sc))
+            # If at least one candidate had non-zero agreement, use scores
+            if any(s > 0 for s in scores):
+                raw_scores = scores
+            else:
                 raw_scores = [1.0] * len(candidates)
         else:
             raw_scores = [1.0] * len(candidates)
@@ -185,34 +181,29 @@ def initialize_deliberation(
     # -------------------------------------------------------------------------
     else:
         logger.debug(f"Initializing in Open-Ended mode (target K={K}).")
-        
-        extracted_candidates: List[Tuple[str, float]] = []
-        if vlm_client is not None and target_question:
-            try:
-                # Query VLM beam search generation
-                vlm_results = vlm_client.generate(
-                    image=target_image,
-                    prompt=f"Question: {target_question}\nAnswer:",
-                    top_k=max(K * 2, 5),
-                )
-                if isinstance(vlm_results, list):
-                    for item in vlm_results:
-                        if isinstance(item, tuple) and len(item) == 2:
-                            extracted_candidates.append((str(item[0]), float(item[1])))
-                        elif isinstance(item, Candidate):
-                            extracted_candidates.append((item.text, item.current_belief))
-            except Exception as e:
-                logger.warning(f"Error querying VLM for open-ended candidates: {e}")
 
-        # If VLM returned nothing, provide deterministic fallback candidates
+        if vlm_client is None:
+            raise ValueError("vlm_client is required for open-ended initialization.")
+
+        extracted_candidates: List[Tuple[str, float]] = []
+        if target_question:
+            # Query VLM beam search generation
+            vlm_results = vlm_client.generate(
+                image=target_image,
+                prompt=f"Question: {target_question}\nAnswer:",
+                top_k=max(K * 2, 5),
+            )
+            if isinstance(vlm_results, list):
+                for item in vlm_results:
+                    if isinstance(item, tuple) and len(item) == 2:
+                        extracted_candidates.append((str(item[0]), float(item[1])))
+                    elif isinstance(item, Candidate):
+                        extracted_candidates.append((item.text, item.current_belief))
+
         if not extracted_candidates:
-            extracted_candidates = [
-                ("yes", 0.6),
-                ("no", 0.4),
-                ("unknown", 0.2),
-                ("unspecified", 0.1),
-                ("other", 0.05),
-            ]
+            raise RuntimeError(
+                f"VLM returned no candidates for open-ended question: {target_question!r}"
+            )
 
         # Normalize candidate strings and deduplicate while merging probabilities
         seen_texts: Dict[str, Tuple[str, float]] = {}  # norm_text -> (original_display_text, merged_score)

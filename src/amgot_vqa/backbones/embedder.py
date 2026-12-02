@@ -47,19 +47,13 @@ class SentenceEmbedder:
             logger.info("SentenceEmbedder initialized in mock/offline mode.")
             return
 
-        try:
-            from sentence_transformers import SentenceTransformer  # type: ignore
+        from sentence_transformers import SentenceTransformer  # type: ignore
 
-            kw = {}
-            if self.device:
-                kw["device"] = self.device
-            self._model = SentenceTransformer(self.model_name, **kw)
-            logger.info(f"Loaded SentenceTransformer: {self.model_name}")
-        except Exception as e:
-            logger.info(
-                f"SentenceTransformer not loaded ({e}). Using deterministic offline embedder."
-            )
-            self._model = None
+        kw = {}
+        if self.device:
+            kw["device"] = self.device
+        self._model = SentenceTransformer(self.model_name, **kw)
+        logger.info(f"Loaded SentenceTransformer: {self.model_name}")
 
     def encode(self, texts: Union[str, List[str]]) -> np.ndarray:
         """
@@ -76,22 +70,23 @@ class SentenceEmbedder:
 
         self._init_model()
 
-        # 1. Use real SentenceTransformer if available
-        if self._model is not None:
-            try:
-                embeddings = self._model.encode(
-                    text_list,
-                    convert_to_numpy=True,
-                    normalize_embeddings=True,
-                    show_progress_bar=False,
-                )
-                if isinstance(embeddings, np.ndarray) and embeddings.shape[1] == EMBEDDING_DIM:
-                    return embeddings.astype(np.float32)
-            except Exception as e:
-                logger.warning(f"Error during model.encode ({e}). Falling back to deterministic projection.")
+        if self.mock:
+            return _deterministic_fallback_embed(text_list, dim=EMBEDDING_DIM)
 
-        # 2. Deterministic normalized projection fallback (for offline CI / test environments)
-        return _deterministic_fallback_embed(text_list, dim=EMBEDDING_DIM)
+        if self._model is None:
+            raise RuntimeError(f"SentenceTransformer model '{self.model_name}' failed to initialize.")
+
+        embeddings = self._model.encode(
+            text_list,
+            convert_to_numpy=True,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+        if not isinstance(embeddings, np.ndarray) or embeddings.ndim != 2 or embeddings.shape[1] != EMBEDDING_DIM:
+            raise ValueError(
+                f"Unexpected SentenceTransformer embedding shape: {getattr(embeddings, 'shape', type(embeddings))}"
+            )
+        return embeddings.astype(np.float32)
 
     # Method alias for explicit embed caller patterns
     embed = encode
@@ -164,7 +159,11 @@ _DEFAULT_EMBEDDER: Optional[SentenceEmbedder] = None
 def get_embedder(model_name: str = DEFAULT_EMBED_MODEL, mock: bool = False) -> SentenceEmbedder:
     """Returns singleton embedder or initializes new one if parameters differ."""
     global _DEFAULT_EMBEDDER
-    if _DEFAULT_EMBEDDER is None or _DEFAULT_EMBEDDER.model_name != model_name:
+    if (
+        _DEFAULT_EMBEDDER is None
+        or _DEFAULT_EMBEDDER.model_name != model_name
+        or _DEFAULT_EMBEDDER.mock != mock
+    ):
         _DEFAULT_EMBEDDER = SentenceEmbedder(model_name=model_name, mock=mock)
     return _DEFAULT_EMBEDDER
 

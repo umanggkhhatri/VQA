@@ -93,14 +93,11 @@ class CrossModalVisualJudge:
                 reasoning="Text-only sample: visual verification skipped without fabrication.",
             )
 
-        # Visual evaluation using VLM if available
-        if self.vlm is not None and not getattr(self.vlm, "mock", True) and self.vlm.model is not None:
-            try:
-                return self._vlm_judge(node_id, claim, image, question)
-            except Exception as e:
-                logger.warning(f"VLM visual judge failed ({e}); falling back to heuristic judge.")
+        # Visual evaluation using VLM when real VLM client is provided
+        if self.vlm is not None and not getattr(self.vlm, "mock", False):
+            return self._vlm_judge(node_id, claim, image, question)
 
-        # Heuristic visual evaluation for mock / offline testing
+        # Heuristic visual evaluation for mock / unit testing without real VLM
         return self._heuristic_judge(node_id, claim, image, question, node)
 
     def judge_nodes(
@@ -133,15 +130,12 @@ class CrossModalVisualJudge:
             return 0.5
 
         if self.vlm is not None:
-            try:
-                # Query VLM for top predictions
-                preds = self.vlm.generate(image, f"Question: {question}\nAnswer:", top_k=5)
-                score = responder_verify(candidate, preds)
-                return max(0.0, min(1.0, float(score)))
-            except Exception as e:
-                logger.debug(f"VLM answer consistency error ({e}).")
+            # Query VLM for top predictions
+            preds = self.vlm.generate(image, f"Question: {question}\nAnswer:", top_k=5)
+            score = responder_verify(candidate, preds)
+            return max(0.0, min(1.0, float(score)))
 
-        # Heuristic fallback for answer consistency
+        # Heuristic fallback only when no VLM client is attached (unit tests)
         if choices:
             norm_choices = [c.strip().lower() for c in choices]
             if cand_norm in norm_choices:

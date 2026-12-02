@@ -49,7 +49,7 @@ class StateEncoder:
         max_budget: float = 10.0,
         fixed_k: int = FIXED_K,
     ):
-        self.embedder = embedder or get_embedder(mock=True)
+        self.embedder = embedder or get_embedder(mock=False)
         self.fixed_dim = fixed_dim
         self.max_budget = float(max_budget)
         self.fixed_k = fixed_k
@@ -196,16 +196,12 @@ class StateEncoder:
     def _encode_multimodal(self, sample: Sample, dim: int = 64) -> np.ndarray:
         """Projects sample question text to specified dimension."""
         text = sample.question or ""
-        try:
-            emb = self.embedder.embed(text)
-            flat = np.asarray(emb, dtype=np.float32).flatten()
-            if len(flat) >= dim:
-                return flat[:dim]
-            pad = np.zeros(dim - len(flat), dtype=np.float32)
-            return np.concatenate([flat, pad])
-        except Exception as e:
-            logger.debug(f"StateEncoder embedder error: {e}")
-            return np.zeros(dim, dtype=np.float32)
+        emb = self.embedder.embed(text)
+        flat = np.asarray(emb, dtype=np.float32).flatten()
+        if len(flat) >= dim:
+            return flat[:dim]
+        pad = np.zeros(dim - len(flat), dtype=np.float32)
+        return np.concatenate([flat, pad])
 
     def _encode_beliefs(self, beliefs: List[float], k: int = 5) -> np.ndarray:
         """Encodes candidate beliefs into k-dimensional array."""

@@ -105,13 +105,7 @@ class ReasoningStepDispatcher:
         """Expands upon an existing GoT node with deeper visual/semantic detail."""
         target_node = self._resolve_target_node(action, graph)
         if target_node is None:
-            # Fallback to visual invoke if node resolution fails
-            return self._execute_invoke(
-                ReasoningAction(operation=OperationType.INVOKE, target="Vis"),
-                sample,
-                candidates,
-                round_num,
-            )
+            raise RuntimeError("Cannot execute Expand: GoT graph has no nodes.")
 
         claim_base = target_node.evidence or target_node.hypothesis
         prompt = (
@@ -123,17 +117,14 @@ class ReasoningStepDispatcher:
 
         expanded_claim = ""
         if sample.image is not None and self.vlm is not None:
-            try:
-                preds = self.vlm.generate(sample.image, prompt, top_k=1)
-                expanded_claim = preds[0][0] if preds else ""
-            except Exception as e:
-                logger.debug(f"VLM expand failed: {e}")
+            preds = self.vlm.generate(sample.image, prompt, top_k=1)
+            expanded_claim = preds[0][0] if preds else ""
 
         if not expanded_claim and self.llm is not None:
             expanded_claim = self.llm.complete(prompt, max_tokens=40)
 
-        if not expanded_claim:
-            expanded_claim = f"Detailed visual inspection confirms specific features of {claim_base}."
+        if not expanded_claim or not expanded_claim.strip():
+            raise RuntimeError("Expand operation failed to obtain a claim from VLM/LLM.")
 
         return Evidence(
             round=round_num,
@@ -164,17 +155,14 @@ class ReasoningStepDispatcher:
 
         diff_claim = ""
         if sample.image is not None and self.vlm is not None:
-            try:
-                preds = self.vlm.generate(sample.image, prompt, top_k=1)
-                diff_claim = preds[0][0] if preds else ""
-            except Exception as e:
-                logger.debug(f"VLM compare failed: {e}")
+            preds = self.vlm.generate(sample.image, prompt, top_k=1)
+            diff_claim = preds[0][0] if preds else ""
 
         if not diff_claim and self.llm is not None:
             diff_claim = self.llm.complete(prompt, max_tokens=40)
 
-        if not diff_claim:
-            diff_claim = f"Comparative analysis reveals visual evidence distinguishing '{c1}' from '{c2}'."
+        if not diff_claim or not diff_claim.strip():
+            raise RuntimeError("Compare operation failed to obtain a claim from VLM/LLM.")
 
         return Evidence(
             round=round_num,
@@ -197,12 +185,7 @@ class ReasoningStepDispatcher:
         """Revises an existing hypothesis node in light of contradictory or updated clues."""
         target_node = self._resolve_target_node(action, graph)
         if target_node is None:
-            return self._execute_invoke(
-                ReasoningAction(operation=OperationType.INVOKE, target="Log"),
-                sample,
-                candidates,
-                round_num,
-            )
+            raise RuntimeError("Cannot execute Revise: GoT graph has no nodes.")
 
         claim_base = target_node.evidence or target_node.hypothesis
         prompt = (
@@ -218,8 +201,8 @@ class ReasoningStepDispatcher:
             preds = self.vlm.generate(sample.image, prompt, top_k=1)
             revised_claim = preds[0][0] if preds else ""
 
-        if not revised_claim:
-            revised_claim = f"Revised assessment regarding {claim_base}."
+        if not revised_claim or not revised_claim.strip():
+            raise RuntimeError("Revise operation failed to obtain a claim from LLM/VLM.")
 
         return Evidence(
             round=round_num,
@@ -241,7 +224,9 @@ class ReasoningStepDispatcher:
     ) -> Evidence:
         """Targeted verification of node evidence against image pixels (RL action)."""
         target_node = self._resolve_target_node(action, graph)
-        claim = target_node.evidence if target_node else f"hypothesis for {candidates[0]}"
+        if target_node is None:
+            raise RuntimeError("Cannot execute Verify: GoT graph has no nodes.")
+        claim = target_node.evidence or target_node.hypothesis
 
         verify_prompt = (
             f"Verification target: \"{claim}\".\n"
@@ -252,9 +237,14 @@ class ReasoningStepDispatcher:
         if sample.image is not None and self.vlm is not None:
             preds = self.vlm.generate(sample.image, verify_prompt, top_k=1)
             ver_claim = preds[0][0] if preds else ""
+        elif self.llm is not None:
+            ver_claim = self.llm.complete(
+                f"Question: {sample.question}\nVerification target: \"{claim}\".\nIs this finding logically consistent and accurate?",
+                max_tokens=40,
+            )
 
-        if not ver_claim:
-            ver_claim = f"Targeted visual verification confirmed {claim}."
+        if not ver_claim or not ver_claim.strip():
+            raise RuntimeError("Verify operation failed to obtain a claim from VLM/LLM.")
 
         return Evidence(
             round=round_num,
@@ -263,7 +253,7 @@ class ReasoningStepDispatcher:
             agent_role="Vis",
             claim=ver_claim.strip(),
             confidence=0.90,
-            fact_type="observed_visual",
+            fact_type="observed_visual" if sample.image is not None else "inferred_commonsense",
         )
 
     def _resolve_target_node(self, action: ReasoningAction, graph: ReasoningGraph) -> Optional[GoTNode]:

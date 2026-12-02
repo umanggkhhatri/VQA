@@ -39,23 +39,22 @@ def f_issue(
     cands_str = ", ".join(cand_texts[:5]) if cand_texts else ""
 
     if llm_client is not None and question:
-        try:
-            prompt = (
-                f"Question: {question}\n"
-                f"Candidate hypotheses: {cands_str}\n"
-                "Formulate a concise 1-sentence sub-issue or visual attribute to investigate "
-                "that directly helps differentiate between these candidate answers. "
-                "Output ONLY the single sentence sub-issue."
-            )
-            resp = llm_client.complete(prompt, max_tokens=60, temperature=0.0)
-            if resp and len(resp.strip()) > 5:
-                # Clean up response
-                issue = resp.strip().split("\n")[0].strip('"').strip("'")
-                return issue
-        except Exception as e:
-            logger.warning(f"f_issue LLM generation failed ({e}). Using deterministic fallback.")
+        prompt = (
+            f"Question: {question}\n"
+            f"Candidate hypotheses: {cands_str}\n"
+            "Formulate a concise 1-sentence sub-issue or visual attribute to investigate "
+            "that directly helps differentiate between these candidate answers. "
+            "Output ONLY the single sentence sub-issue."
+        )
+        resp = llm_client.complete(prompt, max_tokens=60, temperature=0.0)
+        if resp and len(resp.strip()) > 5:
+            # Clean up response
+            issue = resp.strip().split("\n")[0].strip('"').strip("'")
+            return issue
+        if not getattr(llm_client, "mock", False):
+            raise RuntimeError(f"f_issue LLM returned unusable response: {resp!r}")
 
-    # Deterministic fallback
+    # Deterministic issue formulation when llm_client is None or in mock mode
     if cands_str:
         return f"Verify morphological features and visual properties distinguishing [{cands_str}] for '{question}'"
     return f"Identify key visual entities and attributes relevant to '{question}'"
@@ -141,23 +140,20 @@ def f_select(
 
     # Attempt LLM selection
     if llm_client is not None and evidence.claim:
-        try:
-            prompt = (
-                f"Evidence: \"{evidence.claim}\"\n"
-                f"Candidate Answers: {cand_texts}\n"
-                "Which candidate answers are directly affected (supported or contradicted) by this evidence?\n"
-                "Return ONLY a comma-separated list of the affected candidate names from the list above."
-            )
-            resp = llm_client.complete(prompt, max_tokens=60, temperature=0.0)
-            if resp:
-                selected = []
-                for ct in cand_texts:
-                    if ct.lower() in resp.lower():
-                        selected.append(ct)
-                if selected:
-                    return selected
-        except Exception as e:
-            logger.warning(f"f_select LLM filtering error ({e}). Using lexical fallback.")
+        prompt = (
+            f"Evidence: \"{evidence.claim}\"\n"
+            f"Candidate Answers: {cand_texts}\n"
+            "Which candidate answers are directly affected (supported or contradicted) by this evidence?\n"
+            "Return ONLY a comma-separated list of the affected candidate names from the list above."
+        )
+        resp = llm_client.complete(prompt, max_tokens=60, temperature=0.0)
+        if resp:
+            selected = []
+            for ct in cand_texts:
+                if ct.lower() in resp.lower():
+                    selected.append(ct)
+            if selected:
+                return selected
 
     # Lexical / keyword fallback
     claim_lower = evidence.claim.lower()
@@ -188,26 +184,23 @@ def f_sup(
 
     # 1. LLM Evaluation if client available
     if client is not None and hasattr(client, "complete"):
-        try:
-            prompt = (
-                f"Evidence: \"{evidence.claim}\"\n"
-                f"Candidate hypothesis: \"The correct answer is {cand_text}.\"\n"
-                "How strongly does this evidence support or contradict the candidate hypothesis?\n"
-                "Output a single float between 0.0 and 1.0, where:\n"
-                "0.0 = completely contradicts\n"
-                "0.5 = neutral / unrelated\n"
-                "1.0 = completely supports\n"
-                "Score (number only):"
-            )
-            resp = client.complete(prompt, max_tokens=15, temperature=0.0)
-            if resp:
-                match = re.search(r"([0-1](?:\.\d+)?)", resp.strip())
-                if match:
-                    score = float(match.group(1))
-                    if not math.isnan(score):
-                        return max(0.0, min(1.0, score))
-        except Exception as e:
-            logger.debug(f"f_sup client scoring failed: {e}")
+        prompt = (
+            f"Evidence: \"{evidence.claim}\"\n"
+            f"Candidate hypothesis: \"The correct answer is {cand_text}.\"\n"
+            "How strongly does this evidence support or contradict the candidate hypothesis?\n"
+            "Output a single float between 0.0 and 1.0, where:\n"
+            "0.0 = completely contradicts\n"
+            "0.5 = neutral / unrelated\n"
+            "1.0 = completely supports\n"
+            "Score (number only):"
+        )
+        resp = client.complete(prompt, max_tokens=15, temperature=0.0)
+        if resp:
+            match = re.search(r"([0-1](?:\.\d+)?)", resp.strip())
+            if match:
+                score = float(match.group(1))
+                if not math.isnan(score):
+                    return max(0.0, min(1.0, score))
 
     # 2. Heuristic Lexical and Semantic Evaluation
     if not cand_lower or not claim_lower:

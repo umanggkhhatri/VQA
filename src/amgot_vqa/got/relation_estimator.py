@@ -77,14 +77,16 @@ class RelationEstimator:
         """
         # 1. LLM-based estimation if client provided
         if self.llm_client is not None:
-            try:
-                res = self._estimate_with_llm(node_a, node_b)
-                if res is not None:
-                    return res
-            except Exception as e:
-                logger.debug(f"LLM relation estimation failed ({e}). Using deterministic rule estimator.")
+            res = self._estimate_with_llm(node_a, node_b)
+            if res is not None:
+                return res
+            if not getattr(self.llm_client, "mock", False):
+                raise RuntimeError(
+                    f"LLM relation estimation returned unparseable output for nodes "
+                    f"'{node_a.node_id}' -> '{node_b.node_id}'."
+                )
 
-        # 2. High-fidelity heuristic & rule-based estimator
+        # 2. Deterministic rule-based estimator (used when llm_client is None or mock)
         return self._estimate_heuristic(node_a, node_b)
 
     def _estimate_with_llm(self, node_a: GoTNode, node_b: GoTNode) -> Optional[RelationResult]:
