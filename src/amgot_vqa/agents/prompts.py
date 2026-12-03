@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Union
 
 logger = logging.getLogger("AMGoT-VQA.Prompts")
 
+PROMPT_VERSION: str = "v2.0"
+
 # -------------------------------------------------------------------------
 # Prompt Templates for 6 Specialist Roles
 # -------------------------------------------------------------------------
@@ -68,6 +70,99 @@ ROLE_INSTRUCTIONS: Dict[str, str] = {
 }
 
 
+VLM_ROLE_FOCUSES: Dict[str, str] = {
+    "A_vis": "Observe visible colors, shapes, textures, materials, and key objects",
+    "A_spa": "Observe spatial positions, directions (left/right/above/below), and scene layout",
+    "A_cnt": "Count the exact number of relevant objects or instances shown",
+    "A_sem": "Identify fine-grained object categories, labels, affordances, and functions",
+    "A_com": "Identify physical rules, world knowledge, and causal facts",
+    "A_log": "Compare the candidates logically and identify the key distinguishing visual clue",
+}
+
+
+def format_deliberation_context(
+    candidates: Optional[List[str]] = None,
+    beliefs: Optional[List[float]] = None,
+    mvkb: Optional[Any] = None,
+    graph: Optional[Any] = None,
+    failure_memory: Optional[Any] = None,
+    round_num: int = 0,
+    is_text_only: bool = False,
+    max_items: int = 3,
+) -> Dict[str, Any]:
+    """Builds compact C_t = (I, Q, Y, p_t, M_t, G_t, Fmem_t) summary for prompts."""
+    ctx: Dict[str, Any] = {"is_text_only": is_text_only, "round": int(round_num)}
+
+    if candidates and beliefs and len(candidates) == len(beliefs):
+        ranked = sorted(zip(candidates, beliefs), key=lambda x: x[1], reverse=True)
+        ctx["beliefs_summary"] = ", ".join(f"{c} ({p:.2f})" for c, p in ranked[:4])
+
+    if mvkb is not None and hasattr(mvkb, "get_all"):
+        entries = mvkb.get_all()
+        if entries:
+            recent = entries[-max_items:]
+            clues = []
+            for kt in recent:
+                ge = kt.grounded_evidence if isinstance(kt.grounded_evidence, dict) else {}
+                claim = str(ge.get("claim", "") or "").strip()
+                if claim:
+                    clues.append(f"[{kt.agent_role or kt.action}] {claim[:80]}")
+            if clues:
+                ctx["mvkb_summary"] = "; ".join(clues)
+
+    if graph is not None and hasattr(graph, "nodes"):
+        nodes = graph.nodes()
+        edges = graph.edges() if hasattr(graph, "edges") else []
+        if nodes:
+            top_nodes = sorted(nodes, key=lambda n: float(getattr(n, "reliability", 0.0)), reverse=True)[:max_items]
+            node_str = "; ".join(
+                f"{n.node_id}({n.candidate}, rel={n.reliability:.2f}): {str(n.evidence)[:60]}"
+                for n in top_nodes
+            )
+            ctx["got_summary"] = f"{len(nodes)} nodes, {len(edges)} edges | {node_str}"
+
+    if failure_memory is not None and hasattr(failure_memory, "get_records"):
+        recs = failure_memory.get_records()
+        if recs:
+            recent_fails = recs[-2:]
+            fail_strs = []
+            for rec in recent_fails:
+                if rec.admission == 0:
+                    fail_strs.append(f"redundant({rec.action}): {str(rec.issue)[:50]}")
+                elif rec.descriptors:
+                    d0 = rec.descriptors[0] if isinstance(rec.descriptors[0], dict) else {}
+                    fail_strs.append(
+                        f"{d0.get('failure_type', 'fail')}({d0.get('candidate', '')}): {str(d0.get('claim', ''))[:45]}"
+                    )
+            if fail_strs:
+                ctx["failure_summary"] = "; ".join(fail_strs)
+
+    return ctx
+
+
+def build_vlm_agent_prompt(
+    agent_name: str,
+    question: str,
+    candidates: Optional[List[str]] = None,
+    context: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Builds a concise, role-conditioned VQA prompt compatible with short-context VLMs (e.g. BLIP-2)."""
+    role_focus = VLM_ROLE_FOCUSES.get(agent_name, VLM_ROLE_FOCUSES["A_vis"])
+    hints: List[str] = []
+    if context:
+        if context.get("mvkb_summary"):
+            hints.append(f"Prior clues: {str(context['mvkb_summary'])[:110]}")
+        elif context.get("beliefs_summary"):
+            hints.append(f"Top candidates: {str(context['beliefs_summary'])[:90]}")
+        if context.get("failure_summary"):
+            hints.append(f"Avoid: {str(context['failure_summary'])[:80]}")
+    elif candidates:
+        hints.append("Options: " + ", ".join(str(c) for c in candidates[:4]))
+
+    hint_block = (" " + " | ".join(hints) + ".") if hints else ""
+    return f"Task: {role_focus}.{hint_block} Question: {question} Answer:"
+
+
 def build_agent_prompt(
     agent_name: str,
     question: str,
@@ -92,10 +187,10 @@ def build_agent_prompt(
         ctx_items = [
             f"{k}: {v}"
             for k, v in context.items()
-            if k not in ("image", "vlm_client", "is_text_only")
+            if k not in ("image", "vlm_client", "is_text_only") and v not in (None, "", [])
         ]
         if ctx_items:
-            ctx_str = "\nDeliberation Context:\n" + "\n".join(ctx_items)
+            ctx_str = "\nDeliberation Context (C_t):\n" + "\n".join(ctx_items)
 
     prompt = (
         f"{SYSTEM_PROMPT_HEADER}\n"

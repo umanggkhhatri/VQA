@@ -211,10 +211,15 @@ class VLMClient:
         if self.model_family == "blip2":
             clean_prompt = prompt.strip()
             # BLIP-2 expects concise VQA prompt.
-            # Unwrap multi-page JSON schema agent prompts, but preserve concise multi-line instructions.
-            if "Question to investigate:" in clean_prompt:
+            # Unwrap long JSON-schema agent prompts while preserving role focus if present.
+            if "Question to investigate:" in clean_prompt and "strictly valid, non-empty JSON" in clean_prompt:
                 q_part = clean_prompt.split("Question to investigate:")[1].split("\n")[0].strip()
-                clean_prompt = f"Question: {q_part} Answer:"
+                role_part = ""
+                if "ROLE:" in clean_prompt:
+                    role_lines = clean_prompt.split("ROLE:")[1].splitlines()
+                    if len(role_lines) > 1:
+                        role_part = role_lines[1].strip()
+                clean_prompt = f"{role_part} Question: {q_part} Answer:".strip() if role_part else f"Question: {q_part} Answer:"
             else:
                 single_line = " ".join(l.strip() for l in clean_prompt.splitlines() if l.strip())
                 if "question:" not in single_line.lower() and "question" not in single_line.lower():
@@ -228,7 +233,7 @@ class VLMClient:
                 text=clean_prompt,
                 return_tensors="pt",
                 truncation=True,
-                max_length=128,
+                max_length=256,
             )
             target_dev = getattr(self.model, "device", None)
             if target_dev is None or str(target_dev) == "meta":

@@ -18,6 +18,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple, Union
 from PIL import Image
 
+from ..agents.prompts import format_deliberation_context
 from ..agents.specialized import get_specialized_agent, BaseAgent
 from ..backbones.llm import LLMClient
 from ..backbones.vlm import VLMClient
@@ -26,6 +27,23 @@ from ..core.types import Candidate, Evidence, GoTNode, Sample
 from ..got.graph import ReasoningGraph
 
 logger = logging.getLogger("AMGoT-VQA.Pipeline.ReasoningStep")
+
+
+def _context_block(delib_context: Optional[Dict[str, Any]]) -> str:
+    """Formats non-empty C_t summary lines for graph operator prompts."""
+    if not delib_context:
+        return ""
+    lines = []
+    for key, label in (
+        ("beliefs_summary", "Current beliefs"),
+        ("mvkb_summary", "Prior MVKB clues"),
+        ("got_summary", "Current GoT"),
+        ("failure_summary", "Failures to avoid"),
+    ):
+        val = delib_context.get(key)
+        if val:
+            lines.append(f"{label}: {val}")
+    return ("\n" + "\n".join(lines)) if lines else ""
 
 
 class ReasoningStepDispatcher:
@@ -46,23 +64,39 @@ class ReasoningStepDispatcher:
         candidates: List[Union[Candidate, str]],
         graph: ReasoningGraph,
         round_num: int = 1,
+        beliefs: Optional[List[float]] = None,
+        mvkb: Optional[Any] = None,
+        failure_memory: Optional[Any] = None,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
         """
-        Executes action a_t = (o_t, z_t) and returns standardized Evidence E_{t+1}.
+        Executes action a_t = (o_t, z_t) under C_t = (I, Q, Y, p_t, M_t, G_t, Fmem_t)
+        and returns standardized Evidence E_{t+1}.
         """
         op = action.operation
         cand_texts = [c.text if isinstance(c, Candidate) else str(c) for c in candidates]
+        delib_context = format_deliberation_context(
+            candidates=cand_texts,
+            beliefs=beliefs,
+            mvkb=mvkb,
+            graph=graph,
+            failure_memory=failure_memory,
+            round_num=round_num,
+            is_text_only=sample.image is None,
+        )
+        if context:
+            delib_context.update(context)
 
         if op == OperationType.INVOKE:
-            return self._execute_invoke(action, sample, cand_texts, round_num)
+            return self._execute_invoke(action, sample, cand_texts, round_num, context=delib_context)
         elif op == OperationType.EXPAND:
-            return self._execute_expand(action, sample, cand_texts, graph, round_num)
+            return self._execute_expand(action, sample, cand_texts, graph, round_num, context=delib_context)
         elif op == OperationType.COMPARE:
-            return self._execute_compare(action, sample, cand_texts, graph, round_num)
+            return self._execute_compare(action, sample, cand_texts, graph, round_num, context=delib_context)
         elif op == OperationType.REVISE:
-            return self._execute_revise(action, sample, cand_texts, graph, round_num)
+            return self._execute_revise(action, sample, cand_texts, graph, round_num, context=delib_context)
         elif op == OperationType.VERIFY:
-            return self._execute_verify(action, sample, cand_texts, graph, round_num)
+            return self._execute_verify(action, sample, cand_texts, graph, round_num, context=delib_context)
         elif op == OperationType.STOP:
             return Evidence(
                 round=round_num,
@@ -81,15 +115,16 @@ class ReasoningStepDispatcher:
         sample: Sample,
         candidates: List[str],
         round_num: int,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
-        """Invokes one of the 6 specialized agent roles."""
+        """Invokes one of the 6 specialized agent roles with full C_t context."""
         role = str(action.target) if action.target in SPECIALIST_AGENTS else SPECIALIST_AGENTS[0]
         agent = get_specialized_agent(role, vlm_client=self.vlm, llm_client=self.llm)
         ev = agent.act(
             image=sample.image,
             question=sample.question,
             candidates=candidates,
-            context={"is_text_only": sample.image is None},
+            context=context if context is not None else {"is_text_only": sample.image is None},
             round_num=round_num,
         )
         ev.action = "Invoke"
@@ -102,6 +137,7 @@ class ReasoningStepDispatcher:
         candidates: List[str],
         graph: ReasoningGraph,
         round_num: int,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
         """Expands upon an existing GoT node with deeper visual/semantic detail."""
         target_node = self._resolve_target_node(action, graph)
@@ -109,9 +145,11 @@ class ReasoningStepDispatcher:
             raise RuntimeError("Cannot execute Expand: GoT graph has no nodes.")
 
         claim_base = target_node.evidence or target_node.hypothesis
+        ctx_str = _context_block(context)
         prompt = (
             f"Question: {sample.question}\n"
-            f"Current finding: \"{claim_base}\" for candidate '{target_node.candidate}'.\n"
+            f"Current finding: \"{claim_base}\" for candidate '{target_node.candidate}'."
+            f"{ctx_str}\n"
             "Investigate finer visual details or spatial relations that further refine or substantiate this finding.\n"
             "State a concise, specific refined claim:"
         )
@@ -148,12 +186,15 @@ class ReasoningStepDispatcher:
         candidates: List[str],
         graph: ReasoningGraph,
         round_num: int,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
         """Compares a pair of competing candidates to isolate discriminating evidence."""
         c1, c2 = self._resolve_candidate_pair(action, candidates)
+        ctx_str = _context_block(context)
         prompt = (
             f"Question: {sample.question}\n"
-            f"Competing candidate answers: Option 1: '{c1}', Option 2: '{c2}'.\n"
+            f"Competing candidate answers: Option 1: '{c1}', Option 2: '{c2}'."
+            f"{ctx_str}\n"
             f"What specific observable visual or logical difference in the scene distinguishes '{c1}' from '{c2}'?\n"
             "State the key distinguishing evidence:"
         )
@@ -189,6 +230,7 @@ class ReasoningStepDispatcher:
         candidates: List[str],
         graph: ReasoningGraph,
         round_num: int,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
         """Revises an existing hypothesis node in light of contradictory or updated clues."""
         target_node = self._resolve_target_node(action, graph)
@@ -196,9 +238,11 @@ class ReasoningStepDispatcher:
             raise RuntimeError("Cannot execute Revise: GoT graph has no nodes.")
 
         claim_base = target_node.evidence or target_node.hypothesis
+        ctx_str = _context_block(context)
         prompt = (
             f"Question: {sample.question}\n"
-            f"Previous claim: \"{claim_base}\" for candidate '{target_node.candidate}'.\n"
+            f"Previous claim: \"{claim_base}\" for candidate '{target_node.candidate}'."
+            f"{ctx_str}\n"
             "Critically re-examine this claim against the scene. If there is ambiguity or error, state the revised finding:"
         )
 
@@ -230,6 +274,7 @@ class ReasoningStepDispatcher:
         candidates: List[str],
         graph: ReasoningGraph,
         round_num: int,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Evidence:
         """Targeted verification of node evidence against image pixels (RL action)."""
         target_node = self._resolve_target_node(action, graph)

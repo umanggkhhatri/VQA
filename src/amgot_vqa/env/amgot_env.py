@@ -287,13 +287,16 @@ class AMGoTEnv:
         prior_graph = ReasoningGraph.from_dict(self.graph.to_dict())
         prior_faithfulness = dict(self.current_faithfulness)
 
-        # 1. Dispatch action to acquire Evidence
+        # 1. Dispatch action to acquire Evidence under full deliberation context C_t
         evidence = self.dispatcher.dispatch(
             action=action_obj,
             sample=self.current_sample,
             candidates=self.candidates,
             graph=self.graph,
             round_num=self.round_t,
+            beliefs=self.current_beliefs,
+            mvkb=self.mvkb,
+            failure_memory=self.failure_memory,
         )
 
         # 2. Evidence Grounding Pipeline

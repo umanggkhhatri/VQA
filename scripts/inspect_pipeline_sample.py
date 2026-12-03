@@ -403,6 +403,13 @@ def run_walkthrough(args: argparse.Namespace) -> None:
             mock=args.mock,
         )
 
+        ppo_policy: Optional[HierarchicalActorCritic] = None
+        target_state_dim = args.state_dim
+        if args.policy == "ppo" and args.checkpoint:
+            ppo_policy, _ = HierarchicalActorCritic.load_checkpoint(args.checkpoint)
+            target_state_dim = ppo_policy.state_dim
+            rep.log(f"\n  Loaded PPO checkpoint: {args.checkpoint} (state_dim={target_state_dim})")
+
         env = AMGoTEnv(
             vlm_client=vlm,
             llm_client=llm,
@@ -410,17 +417,13 @@ def run_walkthrough(args: argparse.Namespace) -> None:
             max_rounds=args.max_rounds,
             use_real_models=not args.mock,
             device=target_dev,
+            state_dim=target_state_dim,
         )
 
-        ppo_policy: Optional[HierarchicalActorCritic] = None
-        if args.policy == "ppo":
-            if args.checkpoint:
-                ppo_policy, _ = HierarchicalActorCritic.load_checkpoint(args.checkpoint)
-                rep.log(f"\n  Loaded PPO checkpoint: {args.checkpoint}")
-            else:
-                ppo_policy = HierarchicalActorCritic(
-                    state_dim=env.observation_dim, action_dim=env.action_space_size
-                )
+        if args.policy == "ppo" and ppo_policy is None:
+            ppo_policy = HierarchicalActorCritic(
+                state_dim=env.observation_dim, action_dim=env.action_space_size
+            )
 
         t_start = time.time()
         state, info = env.reset(sample=sample, seed=args.seed)
@@ -504,6 +507,7 @@ def main() -> None:
     parser.add_argument("--max-rounds", type=int, default=4)
     parser.add_argument("--policy", default="heuristic", choices=["heuristic", "random", "ppo"])
     parser.add_argument("--checkpoint", default=None, help="Optional PPO checkpoint path when --policy ppo")
+    parser.add_argument("--state-dim", type=int, default=483, choices=[128, 483], help="RL state observation dimension")
     parser.add_argument("--mock", action="store_true", help="Use deterministic mock backbones instead of real weights")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--vlm", default="blip2_3b")

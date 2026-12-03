@@ -96,6 +96,7 @@ class Evidence:
     observed_visual_facts: List[str] = field(default_factory=list)
     inferred_commonsense_facts: List[str] = field(default_factory=list)
     visual_entities: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if not self.agent_role:
@@ -255,6 +256,8 @@ class Trace:
     model_calls: int = 0
     seed: int = 42
     config_hash: str = ""
+    model_revision: str = ""
+    prompt_version: str = "v2.0"
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

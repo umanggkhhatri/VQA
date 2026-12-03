@@ -8,7 +8,14 @@ import pytest
 from PIL import Image
 
 from amgot_vqa.agents.prompts import extract_json_or_fallback
-from amgot_vqa.agents.specialized import VisualAgent
+from amgot_vqa.agents.specialized import (
+    CountingAgent,
+    SemanticAgent,
+    SpatialAgent,
+    VisualAgent,
+)
+from amgot_vqa.memory.failure_memory import FailureMemory
+from amgot_vqa.memory.mvkb import MVKB
 from amgot_vqa.backbones.embedder import get_embedder
 from amgot_vqa.backbones.llm import LLMClient
 from amgot_vqa.backbones.vlm import VLMClient
@@ -287,3 +294,118 @@ class TestG5Blip2PromptsAndLatexJsonParser:
         assert parsed["claim"] != "{"
         assert "two vertical asymptotes" in parsed["claim"]
         assert parsed["confidence"] == pytest.approx(0.95)
+
+
+class TestRoleConditionedVLMPromptsAndFullContext:
+    def test_visual_agents_send_distinct_role_conditioned_vlm_prompts_and_log_metadata(self):
+        img = Image.new("RGB", (32, 32), color="blue")
+        question = "How many blue cars are left of the bus?"
+        vlm_prompts = []
+
+        class _RoleVLM(_RecordingVLM):
+            model_family = "blip2"
+            model_path = "Salesforce/blip2-flan-t5-xl"
+
+        vlm = _RoleVLM([[("two blue cars", 0.9)]])
+        evidences = []
+        for cls in (VisualAgent, SpatialAgent, CountingAgent, SemanticAgent):
+            ag = cls(vlm_client=vlm, llm_client=_RecordingLLM([]))
+            ev = ag.act(image=img, question=question, candidates=["1", "2"], round_num=1)
+            evidences.append(ev)
+            vlm_prompts.append(vlm.prompts[-1])
+
+        # All 4 visual roles must send distinct role-conditioned prompts (never identical Question: ... Answer:)
+        assert len(set(vlm_prompts)) == 4
+        assert all(question in p for p in vlm_prompts)
+        assert "colors" in vlm_prompts[0].lower()
+        assert "spatial" in vlm_prompts[1].lower()
+        assert "count" in vlm_prompts[2].lower()
+        assert "categories" in vlm_prompts[3].lower()
+
+        # Metadata compliance (Stage C)
+        for ev in evidences:
+            assert ev.metadata["model_id"] == "Salesforce/blip2-flan-t5-xl"
+            assert ev.metadata["prompt_version"]
+            assert "token_budget" in ev.metadata
+            assert ev.metadata["prompt_mode"] == "vlm_role_focused"
+
+        # Instruction-capable VLM receives full JSON-schema prompt
+        class _QwenVLM(_RecordingVLM):
+            model_family = "qwen2_vl"
+            model_path = "Qwen/Qwen2-VL-2B-Instruct"
+
+        qvlm = _QwenVLM([['{"claim": "2 blue cars", "confidence": 0.9}']])
+        ev_q = CountingAgent(vlm_client=qvlm, llm_client=_RecordingLLM([])).act(
+            image=img, question=question, candidates=["1", "2"], round_num=1
+        )
+        assert "ROLE: Counting" in qvlm.prompts[0]
+        assert ev_q.metadata["prompt_mode"] == "vlm_full_json"
+
+    def test_dispatcher_passes_full_ct_context_to_invoke_and_operators(self):
+        from amgot_vqa.core.types import KnowledgeTuple
+
+        vlm = _RecordingVLM([[("red bicycle near curb", 0.85)]])
+        llm = _RecordingLLM(['{"claim": "Bicycles require helmets", "confidence": 0.9}'])
+        dispatcher = ReasoningStepDispatcher(vlm_client=vlm, llm_client=llm)
+
+        sample = Sample(
+            id="ctx_sample",
+            dataset="okvqa",
+            image=Image.new("RGB", (32, 32), color="red"),
+            question="What safety gear is needed?",
+            answers=["helmet"],
+        )
+        graph = ReasoningGraph()
+        graph.add_node(
+            GoTNode(
+                node_id="n_0",
+                candidate="helmet",
+                evidence="A person is riding a red bicycle",
+                local_support=0.88,
+                reliability=0.88,
+            )
+        )
+        mvkb = MVKB()
+        mvkb.add(
+            KnowledgeTuple(
+                round=1,
+                action="Invoke",
+                agent_role="Vis",
+                issue="Identify the vehicle",
+                grounded_evidence={"claim": "red bicycle observed"},
+                candidate="helmet",
+                local_support=0.88,
+            )
+        )
+        fmem = FailureMemory()
+        fmem.maybe_record(action="Invoke", issue="repeat vehicle issue", novelty_distance=0.95, chi=0, failures=[])
+
+        dispatcher.dispatch(
+            ReasoningAction(OperationType.INVOKE, target="Com", target_idx=4),
+            sample=sample,
+            candidates=["helmet", "gloves"],
+            graph=graph,
+            round_num=2,
+            beliefs=[0.75, 0.25],
+            mvkb=mvkb,
+            failure_memory=fmem,
+        )
+        llm_prompt = llm.prompts[-1]
+        assert "helmet (0.75)" in llm_prompt
+        assert "red bicycle observed" in llm_prompt
+        assert "n_0(helmet" in llm_prompt
+        assert "redundant(Invoke)" in llm_prompt
+
+        # Visual invoke also receives compact C_t context hints
+        dispatcher.dispatch(
+            ReasoningAction(OperationType.INVOKE, target="Spa", target_idx=1),
+            sample=sample,
+            candidates=["helmet", "gloves"],
+            graph=graph,
+            round_num=2,
+            beliefs=[0.75, 0.25],
+            mvkb=mvkb,
+            failure_memory=fmem,
+        )
+        assert "Prior clues:" in vlm.prompts[-1]
+        assert "Avoid:" in vlm.prompts[-1]

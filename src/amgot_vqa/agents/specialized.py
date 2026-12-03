@@ -19,7 +19,12 @@ from typing import Any, Dict, List, Optional, Type, Union
 
 from ..core.types import Candidate, Evidence
 from .base import BaseAgent
-from .prompts import build_agent_prompt, extract_json_or_fallback
+from .prompts import (
+    PROMPT_VERSION,
+    build_agent_prompt,
+    build_vlm_agent_prompt,
+    extract_json_or_fallback,
+)
 
 logger = logging.getLogger("AMGoT-VQA.SpecializedAgents")
 
@@ -51,40 +56,97 @@ class _CommonAgentImpl(BaseAgent):
                 texts.append(str(c))
         return texts
 
-    def _execute_model(self, prompt: str, image: Optional[Any], question: str = "") -> str:
+    def _prepare_vlm_query(
+        self,
+        full_prompt: str,
+        question: str,
+        candidates: Optional[List[str]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, int, str]:
+        """Selects role-conditioned query format tailored to VLM family."""
+        family = str(getattr(self.vlm_client, "model_family", "blip2")).lower()
+        if family in ("llava", "qwen2_vl"):
+            return full_prompt, 150, "vlm_full_json"
+        if question:
+            return (
+                build_vlm_agent_prompt(self.name, question, candidates=candidates, context=context),
+                40,
+                "vlm_role_focused",
+            )
+        return full_prompt, 40, "vlm_role_focused"
+
+    def _run_vlm(
+        self,
+        prompt: str,
+        image: Optional[Any],
+        question: str = "",
+        candidates: Optional[List[str]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, Dict[str, Any]]:
+        vlm_query, tok_budget, prompt_mode = self._prepare_vlm_query(
+            prompt, question, candidates=candidates, context=context
+        )
+        results = self.vlm_client.generate(
+            image=image, prompt=vlm_query, top_k=1, max_new_tokens=tok_budget
+        )
+        raw = str(results)
+        if results and isinstance(results, list):
+            cand = results[0]
+            if isinstance(cand, tuple) and len(cand) >= 1:
+                raw = str(cand[0])
+            elif isinstance(cand, Candidate):
+                raw = cand.text
+            else:
+                raw = str(cand)
+        meta = {
+            "model_id": getattr(self.vlm_client, "model_path", getattr(self.vlm_client, "choice", "vlm")),
+            "prompt_version": PROMPT_VERSION,
+            "temperature": 0.0,
+            "token_budget": tok_budget,
+            "prompt_mode": prompt_mode,
+        }
+        return raw, meta
+
+    def _execute_with_meta(
+        self,
+        prompt: str,
+        image: Optional[Any],
+        question: str = "",
+        candidates: Optional[List[str]] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, Dict[str, Any]]:
         """Dispatches prompt to VLM or LLM depending on agent capability and input availability."""
         # 1. Prefer VLM for visual agents when an image is present
         if self.role in ("Vis", "Spa", "Cnt", "Sem") and self.vlm_client is not None and image is not None:
-            # For VLM backbones (like BLIP-2), pass concise visual question rather than multi-page schema prompt
-            vlm_query = f"Question: {question} Answer:" if question else prompt
-            results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
-            if results and isinstance(results, list):
-                cand = results[0]
-                if isinstance(cand, tuple) and len(cand) >= 1:
-                    return str(cand[0])
-                elif isinstance(cand, Candidate):
-                    return cand.text
-            return str(results)
+            return self._run_vlm(prompt, image, question=question, candidates=candidates, context=context)
 
         # 2. Prefer LLM for reasoning / commonsense or when image is absent
         if self.llm_client is not None:
-            out = self.llm_client.complete(prompt, max_tokens=150, temperature=0.0)
+            tok_budget = 150
+            out = self.llm_client.complete(prompt, max_tokens=tok_budget, temperature=0.0)
             if not out or not str(out).strip():
                 raise RuntimeError(f"Agent {self.name} LLM returned empty output.")
-            return str(out)
+            meta = {
+                "model_id": getattr(self.llm_client, "model_path", getattr(self.llm_client, "choice", "llm")),
+                "prompt_version": PROMPT_VERSION,
+                "temperature": 0.0,
+                "token_budget": tok_budget,
+                "prompt_mode": "llm_full_json",
+            }
+            return str(out), meta
 
         # 3. Use VLM if LLM is not configured
         if self.vlm_client is not None:
-            vlm_query = f"Question: {question} Answer:" if question else prompt
-            results = self.vlm_client.generate(image=image, prompt=vlm_query, top_k=1, max_new_tokens=30)
-            if results and isinstance(results, list):
-                cand = results[0]
-                return str(cand[0]) if isinstance(cand, tuple) else str(cand)
-            return str(results)
+            return self._run_vlm(prompt, image, question=question, candidates=candidates, context=context)
 
         raise RuntimeError(
             f"Agent {self.name} cannot execute: neither vlm_client nor llm_client is configured."
         )
+
+    def _execute_model(self, prompt: str, image: Optional[Any], question: str = "") -> str:
+        """Backward-compatible wrapper returning raw model completion string."""
+        raw_output, _ = self._execute_with_meta(prompt, image, question=question)
+        return raw_output
 
     def act(
         self,
@@ -97,7 +159,9 @@ class _CommonAgentImpl(BaseAgent):
         cand_texts = self._extract_candidate_texts(candidates)
         prompt = build_agent_prompt(self.name, question, cand_texts, context)
 
-        raw_output = self._execute_model(prompt, image, question=question)
+        raw_output, run_meta = self._execute_with_meta(
+            prompt, image, question=question, candidates=cand_texts, context=context
+        )
         parsed = extract_json_or_fallback(raw_output, agent_name=self.name, default_claim=self.default_claim)
 
         # Enforce strict architecture invariant:
@@ -133,6 +197,7 @@ class _CommonAgentImpl(BaseAgent):
             observed_visual_facts=obs_facts,
             inferred_commonsense_facts=inf_facts,
             visual_entities=parsed["visual_entities"],
+            metadata=run_meta,
         )
 
 
