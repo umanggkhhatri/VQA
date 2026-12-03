@@ -13,6 +13,7 @@ quadratic graph explosion (O(N^2)).
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass
 import json
 import logging
@@ -100,24 +101,62 @@ class RelationEstimator:
             "- CON: Claim A directly contradicts / weakens Claim B\n"
             "- REF: Claim A refines / provides more specific detail for Claim B\n"
             "- IND: Claim A and Claim B are independent or unrelated\n\n"
-            "Output JSON format:\n"
-            "{\"relation\": \"<SUP|CON|REF|IND>\", \"confidence\": <float 0.0-1.0>}"
+            "Return ONLY a single-line valid JSON object with double quotes, "
+            "e.g. {\"relation\": \"SUP\", \"confidence\": 0.85}:"
         )
-        resp = self.llm_client.complete(prompt, max_tokens=60, temperature=0.0)
+        resp = self.llm_client.complete(prompt, max_tokens=80, temperature=0.0)
         if not resp:
             return None
 
-        # Parse JSON
-        m = re.search(r"\{.*?\}", resp, re.DOTALL)
-        if not m:
-            return None
+        data: Optional[Dict[str, Any]] = None
+        # 1. Inspect candidate {...} blocks containing "relation", avoiding LaTeX braces like {2}
+        for candidate_blob in re.findall(r"\{[^{}]+\}", resp, re.DOTALL):
+            if "relation" not in candidate_blob.lower():
+                continue
+            try:
+                parsed = json.loads(candidate_blob)
+                if isinstance(parsed, dict):
+                    data = parsed
+                    break
+            except Exception:
+                try:
+                    parsed = ast.literal_eval(candidate_blob)
+                    if isinstance(parsed, dict):
+                        data = parsed
+                        break
+                except Exception:
+                    continue
 
-        data = json.loads(m.group(0))
+        # 2. Fallback regex extraction for truncated JSON or bare relation tags
+        if data is None:
+            m_rel = re.search(
+                r'["\']?relation["\']?\s*:\s*["\']?(SUP|CON|REF|IND)\b',
+                resp,
+                re.IGNORECASE,
+            )
+            if m_rel is None:
+                m_rel = re.search(r"\b(SUP|CON|REF|IND)\b", resp)
+            if m_rel is None:
+                return None
+
+            m_conf = re.search(
+                r'["\']?confidence["\']?\s*:\s*(1(?:\.0+)?|0(?:\.\d+)?)',
+                resp,
+                re.IGNORECASE,
+            )
+            data = {
+                "relation": m_rel.group(1).upper(),
+                "confidence": float(m_conf.group(1)) if m_conf else 0.8,
+            }
+
         rel_str = str(data.get("relation", "IND")).upper().strip()
         if rel_str not in ("SUP", "CON", "REF", "IND"):
             rel_str = "IND"
 
-        conf = float(data.get("confidence", 0.8))
+        try:
+            conf = float(data.get("confidence", 0.8))
+        except (TypeError, ValueError):
+            conf = 0.8
         conf = max(0.0, min(1.0, conf))
 
         # Check minimum confidence threshold

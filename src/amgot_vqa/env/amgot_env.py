@@ -317,7 +317,13 @@ class AMGoTEnv:
         # 4. Store in MVKB and Grow GoT
         admitted_nodes: List[GoTNode] = []
         for c_text in affected:
-            phi = f_sup(evidence, region, c_text, client=self.llm)
+            phi = f_sup(
+                evidence,
+                region,
+                c_text,
+                client=self.llm,
+                question=self.current_sample.question,
+            )
 
             # MVKB stores all evidence regardless of novelty
             kt = KnowledgeTuple(

@@ -127,8 +127,33 @@ class TestG2GroundingAndFsup:
     def test_f_sup_extracts_last_score_cleanly(self):
         llm = _RecordingLLM(["Scale 0.0 to 1.0 -> 0.92"])
         ev = Evidence(claim="motorcycling")
-        score = f_sup(ev, None, "motorcycling", client=llm)
+        score = f_sup(
+            ev,
+            None,
+            "motorcycling",
+            client=llm,
+            question="What sport can you use this for?",
+        )
         assert score == pytest.approx(0.92, abs=1e-4)
+        assert "What sport can you use this for?" in llm.prompts[0]
+
+    def test_relation_estimator_handles_latex_braces_single_quotes_and_bare_tags(self):
+        n1 = GoTNode(node_id="n1", candidate="2", evidence="Since {2} is a root")
+        n2 = GoTNode(node_id="n2", candidate="2", evidence="Asymptotes at x=2")
+
+        llm_latex = _RecordingLLM(['For {2} and {x^2}: {"relation": "SUP", "confidence": 0.9}'])
+        res1 = RelationEstimator(llm_client=llm_latex).estimate_relation(n1, n2)
+        assert res1.relation == "SUP"
+        assert res1.confidence == pytest.approx(0.9)
+
+        llm_single = _RecordingLLM(["{'relation': 'REF', 'confidence': 0.85}"])
+        res2 = RelationEstimator(llm_client=llm_single).estimate_relation(n1, n2)
+        assert res2.relation == "REF"
+
+        llm_bare = _RecordingLLM(["The relation is CON with confidence: 0.8"])
+        res3 = RelationEstimator(llm_client=llm_bare).estimate_relation(n1, n2)
+        assert res3.relation == "CON"
+        assert res3.signed_weight == -1.0
 
 
 class TestG3PairComparisonCap:

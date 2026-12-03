@@ -230,6 +230,7 @@ def f_sup(
     grounded_region: Optional[GroundedRegion],
     candidate: Union[Candidate, str],
     client: Optional[Any] = None,
+    question: str = "",
 ) -> float:
     """
     Computes local visual-semantic support score phi in [0.0, 1.0].
@@ -244,12 +245,17 @@ def f_sup(
 
     # 1. LLM Evaluation if client available
     if client is not None and hasattr(client, "complete"):
+        q_line = f"Question: {question}\n" if question else ""
         prompt = (
+            f"{q_line}"
             f"Evidence: \"{evidence.claim}\"\n"
             f"Candidate hypothesis: \"The correct answer is {cand_text}.\"\n"
             "How strongly does this evidence support or contradict the candidate hypothesis?\n"
-            "Scale: 1.0 = strongly supports, 0.5 = unrelated/neutral, 0.0 = strongly contradicts.\n"
-            "Respond with ONLY one decimal number between 0.0 and 1.0:"
+            "Scoring rules:\n"
+            "- 0.8 to 1.0: the evidence directly supports or matches this candidate\n"
+            "- 0.5: the evidence is neutral, partial, or does not specify which candidate is correct\n"
+            "- 0.0 to 0.2: ONLY if the evidence explicitly contradicts or rules out this candidate\n"
+            "Output ONLY a single decimal number between 0.0 and 1.0 (e.g. 0.85):"
         )
         resp = client.complete(prompt, max_tokens=15, temperature=0.0)
         if resp:
