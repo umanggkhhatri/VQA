@@ -100,8 +100,18 @@ class _CommonAgentImpl(BaseAgent):
         raw_output = self._execute_model(prompt, image, question=question)
         parsed = extract_json_or_fallback(raw_output, agent_name=self.name, default_claim=self.default_claim)
 
-        # Enforce strict architecture invariant: fact_type separation based on role
-        if self.role in ("Vis", "Spa", "Cnt", "Sem"):
+        # Enforce strict architecture invariant:
+        # For text-only samples (context.is_text_only=True), never fabricate observed_visual facts.
+        is_text_only = bool(context and context.get("is_text_only"))
+        if is_text_only:
+            fact_type = "inferred_commonsense"
+            obs_facts = []
+            inf_facts = (
+                parsed["inferred_commonsense_facts"]
+                or parsed["observed_visual_facts"]
+                or ([parsed["claim"]] if parsed["claim"] else [])
+            )
+        elif self.role in ("Vis", "Spa", "Cnt", "Sem"):
             fact_type = "observed_visual"
             obs_facts = parsed["observed_visual_facts"] or ([parsed["claim"]] if parsed["claim"] else [])
             inf_facts = []

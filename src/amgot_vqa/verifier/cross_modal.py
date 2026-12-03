@@ -151,30 +151,26 @@ class CrossModalVisualJudge:
         question: str,
     ) -> VisualJudgement:
         """Evaluates node claim against image pixels using real VLM."""
-        # 1. Probe Visual Support V_u
-        support_prompt = (
-            f"Question: Does the image show or confirm that {claim}?\n"
-            "Answer directly with 'yes' or 'no':"
-        )
+        # 1. Probe Visual Support V_u (single-line BLIP-2 compatible VQA prompt)
+        support_prompt = f"Question: Does the image show or confirm that {claim}? Answer yes or no:"
         sup_preds = self.vlm.generate(image, support_prompt, top_k=2)
         v_u = 0.5
         for ans, prob in sup_preds:
-            if "yes" in ans.lower():
+            a_low = ans.lower().strip()
+            if a_low.startswith("yes") or " yes" in a_low:
                 v_u = max(v_u, float(prob))
-            elif "no" in ans.lower():
+            elif a_low.startswith("no") or " no" in a_low:
                 v_u = min(v_u, 1.0 - float(prob))
 
         # 2. Probe Visual Contradiction C_u
-        contra_prompt = (
-            f"Question: Does the image contradict or refute that {claim}?\n"
-            "Answer directly with 'yes' or 'no':"
-        )
+        contra_prompt = f"Question: Does the image contradict or show the opposite of {claim}? Answer yes or no:"
         con_preds = self.vlm.generate(image, contra_prompt, top_k=2)
         c_u = 0.0
         for ans, prob in con_preds:
-            if "yes" in ans.lower():
+            a_low = ans.lower().strip()
+            if a_low.startswith("yes") or " yes" in a_low:
                 c_u = max(c_u, float(prob))
-            elif "no" in ans.lower():
+            elif a_low.startswith("no") or " no" in a_low:
                 c_u = min(c_u, 1.0 - float(prob))
 
         v_u = max(0.0, min(1.0, float(v_u)))

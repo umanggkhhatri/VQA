@@ -26,10 +26,15 @@ def f_issue(
     candidates: Optional[List[Union[Candidate, str]]] = None,
     state: Optional[Any] = None,
     llm_client: Optional[Any] = None,
+    issue_history: Optional[List[str]] = None,
+    evidence: Optional[Evidence] = None,
+    action: Optional[Any] = None,
 ) -> str:
     """
     Formulates the specific sub-issue under investigation to distinguish candidate answers.
     f_issue identifies what is being investigated, not the final answer.
+    Conditions on prior issue history, active action, and latest evidence so rounds
+    investigate distinct aspects rather than repeating the exact same sub-issue.
     """
     cand_texts: List[str] = []
     if candidates:
@@ -38,12 +43,42 @@ def f_issue(
 
     cands_str = ", ".join(cand_texts[:5]) if cand_texts else ""
 
+    prior_issues: List[str] = list(issue_history) if issue_history else []
+    if not prior_issues and state is not None:
+        if isinstance(state, dict):
+            prior_issues = list(state.get("issue_history", []))
+        elif hasattr(state, "issue_history"):
+            prior_issues = list(getattr(state, "issue_history") or [])
+
+    action_label = ""
+    if action is not None:
+        op_name = getattr(action, "op_name", None) or str(getattr(action, "operation", ""))
+        target = getattr(action, "target", None)
+        action_label = f"{op_name}({target})" if target else str(op_name)
+
+    evidence_claim = evidence.claim.strip() if (evidence is not None and evidence.claim) else ""
+
     if llm_client is not None and question:
+        history_block = ""
+        if prior_issues:
+            recent = "\n".join(f"- {iss}" for iss in prior_issues[-5:])
+            history_block = (
+                f"\nPreviously investigated sub-issues (DO NOT repeat or paraphrase these):\n{recent}\n"
+            )
+        focus_block = ""
+        if action_label or evidence_claim:
+            focus_block = (
+                f"\nCurrent reasoning step: {action_label or 'step'}"
+                + (f" | New observation: \"{evidence_claim}\"" if evidence_claim else "")
+                + "\n"
+            )
         prompt = (
             f"Question: {question}\n"
             f"Candidate hypotheses: {cands_str}\n"
-            "Formulate a concise 1-sentence sub-issue or visual attribute to investigate "
-            "that directly helps differentiate between these candidate answers. "
+            f"{history_block}"
+            f"{focus_block}"
+            "Formulate a NEW, distinct 1-sentence sub-issue or verification question that has NOT been "
+            "investigated above and directly helps differentiate between the candidate answers. "
             "Output ONLY the single sentence sub-issue."
         )
         resp = llm_client.complete(prompt, max_tokens=60, temperature=0.0)
@@ -56,8 +91,15 @@ def f_issue(
 
     # Deterministic issue formulation when llm_client is None or in mock mode
     if cands_str:
-        return f"Verify morphological features and visual properties distinguishing [{cands_str}] for '{question}'"
-    return f"Identify key visual entities and attributes relevant to '{question}'"
+        base = f"Verify morphological features and visual properties distinguishing [{cands_str}] for '{question}'"
+    else:
+        base = f"Identify key visual entities and attributes relevant to '{question}'"
+
+    if prior_issues and base in prior_issues:
+        aspect = action_label or f"round {len(prior_issues) + 1}"
+        clause = f" via {aspect}" + (f" focusing on '{evidence_claim[:60]}'" if evidence_claim else "")
+        return f"{base}{clause}"
+    return base
 
 
 def f_ground(
@@ -86,31 +128,49 @@ def f_ground(
     entity = evidence.visual_entities[0] if evidence.visual_entities else "primary_subject"
 
     # Default normalized center bounding box [ymin, xmin, ymax, xmax]
-    box = [0.1, 0.1, 0.9, 0.9]
-    description = f"Grounded region for entity '{entity}': {evidence.claim}"
+    box = [0.2, 0.2, 0.8, 0.8]
+    loc_text = ""
+    meta: Dict[str, Any] = {"claim": evidence.claim, "is_visual": True}
 
-    # Try heuristic or VLM-based detection if available
-    if hasattr(image, "size"):
-        w, h = image.size
-        # Use simple positional heuristic based on evidence text if keywords present
-        claim_lower = evidence.claim.lower()
-        if "left" in claim_lower:
-            box = [0.1, 0.05, 0.9, 0.5]
-        elif "right" in claim_lower:
-            box = [0.1, 0.5, 0.9, 0.95]
-        elif "top" in claim_lower or "above" in claim_lower:
-            box = [0.05, 0.1, 0.5, 0.9]
-        elif "bottom" in claim_lower or "below" in claim_lower:
-            box = [0.5, 0.1, 0.95, 0.9]
-        else:
-            box = [0.2, 0.2, 0.8, 0.8]
+    # Query VLM for spatial grounding when a real VLM client is provided
+    if vlm_client is not None and not getattr(vlm_client, "mock", False):
+        target_desc = entity if entity != "primary_subject" else evidence.claim[:80]
+        ground_prompt = (
+            f"Question: Where in the image is {target_desc} located "
+            "(top, bottom, left, right, or center)? Answer:"
+        )
+        preds = vlm_client.generate(image=image, prompt=ground_prompt, top_k=1)
+        if preds:
+            loc_text = str(preds[0][0]).strip()
+            meta["vlm_location"] = loc_text
+            meta["grounding_source"] = "vlm"
+
+    loc_lower = f"{loc_text} {evidence.claim}".lower()
+    if "left" in loc_lower and "top" in loc_lower:
+        box = [0.05, 0.05, 0.5, 0.5]
+    elif "right" in loc_lower and "top" in loc_lower:
+        box = [0.05, 0.5, 0.5, 0.95]
+    elif "left" in loc_lower and "bottom" in loc_lower:
+        box = [0.5, 0.05, 0.95, 0.5]
+    elif "right" in loc_lower and "bottom" in loc_lower:
+        box = [0.5, 0.5, 0.95, 0.95]
+    elif "left" in loc_lower:
+        box = [0.1, 0.05, 0.9, 0.5]
+    elif "right" in loc_lower:
+        box = [0.1, 0.5, 0.9, 0.95]
+    elif "top" in loc_lower or "above" in loc_lower:
+        box = [0.05, 0.1, 0.5, 0.9]
+    elif "bottom" in loc_lower or "below" in loc_lower:
+        box = [0.5, 0.1, 0.95, 0.9]
+
+    description = f"Grounded region for entity '{entity}'" + (f" ({loc_text})" if loc_text else "") + f": {evidence.claim}"
 
     region = GroundedRegion(
         box_2d=box,
         label=entity,
         description=description,
         confidence=evidence.confidence,
-        metadata={"claim": evidence.claim, "is_visual": True},
+        metadata=meta,
     )
 
     # Attach to evidence regions list
@@ -188,17 +248,14 @@ def f_sup(
             f"Evidence: \"{evidence.claim}\"\n"
             f"Candidate hypothesis: \"The correct answer is {cand_text}.\"\n"
             "How strongly does this evidence support or contradict the candidate hypothesis?\n"
-            "Output a single float between 0.0 and 1.0, where:\n"
-            "0.0 = completely contradicts\n"
-            "0.5 = neutral / unrelated\n"
-            "1.0 = completely supports\n"
-            "Score (number only):"
+            "Scale: 1.0 = strongly supports, 0.5 = unrelated/neutral, 0.0 = strongly contradicts.\n"
+            "Respond with ONLY one decimal number between 0.0 and 1.0:"
         )
         resp = client.complete(prompt, max_tokens=15, temperature=0.0)
         if resp:
-            match = re.search(r"([0-1](?:\.\d+)?)", resp.strip())
-            if match:
-                score = float(match.group(1))
+            matches = re.findall(r"\b(1(?:\.0+)?|0(?:\.\d+)?)\b", resp.strip())
+            if matches:
+                score = float(matches[-1])
                 if not math.isnan(score):
                     return max(0.0, min(1.0, score))
 

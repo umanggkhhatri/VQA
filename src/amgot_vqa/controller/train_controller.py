@@ -497,7 +497,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     if config_path.exists():
         cfg = load_config(config_path)
 
-    env = AMGoTEnv()
+    env = AMGoTEnv(state_dim=args.state_dim)
     policy = HierarchicalActorCritic(state_dim=args.state_dim)
 
     trainer = PPOTrainer(

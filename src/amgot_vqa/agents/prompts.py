@@ -21,7 +21,7 @@ logger = logging.getLogger("AMGoT-VQA.Prompts")
 
 SYSTEM_PROMPT_HEADER = """You are a specialized reasoning agent in a multi-agent Visual Question Answering system.
 Your job is to investigate an image and question from your specific capability standpoint.
-You MUST output your finding as a strictly valid JSON object adhering to this schema:
+You MUST output your finding as a strictly valid, non-empty JSON object adhering to this schema:
 {
   "claim": "<concise 1-2 sentence statement of your finding>",
   "fact_type": "<observed_visual OR inferred_commonsense>",
@@ -31,6 +31,7 @@ You MUST output your finding as a strictly valid JSON object adhering to this sc
   "confidence": <float between 0.0 and 1.0>
 }
 Keep observed visual facts STRICTLY separate from inferred commonsense facts. Do not mix them.
+Escape any LaTeX backslashes as \\\\ inside JSON strings, and NEVER return an empty {} object.
 """
 
 ROLE_INSTRUCTIONS: Dict[str, str] = {
@@ -80,8 +81,19 @@ def build_agent_prompt(
         cands_str = "\nCompeting Candidate Answers:\n" + "\n".join(f"- {c}" for c in candidates)
 
     ctx_str = ""
+    text_only_note = ""
     if context:
-        ctx_items = [f"{k}: {v}" for k, v in context.items() if k not in ("image", "vlm_client")]
+        if context.get("is_text_only"):
+            text_only_note = (
+                "\nNote: This is a text-only problem (no image is present). "
+                "Set fact_type='inferred_commonsense', keep observed_visual_facts=[], "
+                "and put your reasoning in claim and inferred_commonsense_facts."
+            )
+        ctx_items = [
+            f"{k}: {v}"
+            for k, v in context.items()
+            if k not in ("image", "vlm_client", "is_text_only")
+        ]
         if ctx_items:
             ctx_str = "\nDeliberation Context:\n" + "\n".join(ctx_items)
 
@@ -90,8 +102,9 @@ def build_agent_prompt(
         f"{role_instruction}\n\n"
         f"Question to investigate: {question}"
         f"{cands_str}"
-        f"{ctx_str}\n\n"
-        "Return ONLY the JSON object. Do not include markdown preamble."
+        f"{ctx_str}"
+        f"{text_only_note}\n\n"
+        "Return ONLY the non-empty JSON object. Do not include markdown preamble."
     )
     return prompt
 
@@ -100,6 +113,20 @@ def build_agent_prompt(
 # Robust JSON Extraction and Fallback Parsing
 # -------------------------------------------------------------------------
 
+def _try_parse_json_dict(blob: str) -> Optional[Dict[str, Any]]:
+    """Parses JSON dict, tolerating unescaped LaTeX backslashes inside strings."""
+    if not blob:
+        return None
+    for candidate_str in (blob, re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", blob)):
+        try:
+            obj = json.loads(candidate_str)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return None
+
+
 def extract_json_or_fallback(
     raw_text: str,
     agent_name: str = "A_vis",
@@ -107,7 +134,7 @@ def extract_json_or_fallback(
 ) -> Dict[str, Any]:
     """
     Robustly parses agent output into Evidence fields.
-    Handles pure JSON, markdown-wrapped JSON (```json ... ```), partial JSON,
+    Handles pure JSON, markdown-wrapped JSON (```json ... ```), partial/LaTeX-escaped JSON,
     and unstructured text completions without throwing exceptions.
     """
     default_fact_type = "observed_visual" if agent_name in ("A_vis", "A_spa", "A_cnt", "A_sem") else "inferred_commonsense"
@@ -128,23 +155,28 @@ def extract_json_or_fallback(
     # 1. Attempt markdown code block extraction
     json_block_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw_text, re.DOTALL | re.IGNORECASE)
     if json_block_match:
-        try:
-            parsed = json.loads(json_block_match.group(1))
-        except Exception:
-            pass
+        parsed = _try_parse_json_dict(json_block_match.group(1))
 
     # 2. Attempt direct JSON parsing of the entire string or substring
     if parsed is None:
-        try:
-            parsed = json.loads(raw_text.strip())
-        except Exception:
-            # Find innermost or outermost curly braces
-            brace_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
-            if brace_match:
-                try:
-                    parsed = json.loads(brace_match.group(1))
-                except Exception:
-                    pass
+        parsed = _try_parse_json_dict(raw_text.strip())
+    if parsed is None:
+        brace_match = re.search(r"(\{.*\})", raw_text, re.DOTALL)
+        if brace_match:
+            parsed = _try_parse_json_dict(brace_match.group(1))
+
+    # 2b. Regex field extraction for malformed JSON with embedded LaTeX/quotes
+    if parsed is None and '"claim"' in raw_text:
+        m_claim = re.search(r'"claim"\s*:\s*"((?:[^"\\]|\\.)*)"', raw_text, re.DOTALL)
+        if m_claim:
+            extracted_claim = m_claim.group(1).replace('\\"', '"').strip()
+            if extracted_claim:
+                m_conf = re.search(r'"confidence"\s*:\s*(0\.\d+|1\.0|\d+(?:\.\d+)?)', raw_text)
+                parsed = {
+                    "claim": extracted_claim,
+                    "fact_type": default_fact_type,
+                    "confidence": float(m_conf.group(1)) if m_conf else 0.8,
+                }
 
     # 3. If valid JSON was found, clean and validate fields
     if isinstance(parsed, dict):

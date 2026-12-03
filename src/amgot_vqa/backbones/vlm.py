@@ -210,15 +210,18 @@ class VLMClient:
         # -------------------------------------------------------------
         if self.model_family == "blip2":
             clean_prompt = prompt.strip()
-            # BLIP-2 expects concise VQA prompt. Extract core question if wrapped in agent instructions
+            # BLIP-2 expects concise VQA prompt.
+            # Unwrap multi-page JSON schema agent prompts, but preserve concise multi-line instructions.
             if "Question to investigate:" in clean_prompt:
                 q_part = clean_prompt.split("Question to investigate:")[1].split("\n")[0].strip()
                 clean_prompt = f"Question: {q_part} Answer:"
-            elif "Question:" not in clean_prompt and "question" not in clean_prompt.lower():
-                clean_prompt = f"Question: {clean_prompt} Answer:"
             else:
-                first_line = clean_prompt.split("\n")[0].strip()
-                clean_prompt = first_line if "Answer:" in first_line else f"{first_line} Answer:"
+                single_line = " ".join(l.strip() for l in clean_prompt.splitlines() if l.strip())
+                if "question:" not in single_line.lower() and "question" not in single_line.lower():
+                    single_line = f"Question: {single_line}"
+                if not single_line.lower().endswith(("answer:", ":")):
+                    single_line = f"{single_line} Answer:"
+                clean_prompt = single_line
 
             inputs = self.processor(
                 images=target_image,

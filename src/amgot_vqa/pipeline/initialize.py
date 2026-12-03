@@ -13,8 +13,10 @@ the sequential reasoning state:
 
 from __future__ import annotations
 
+import json
 import logging
 import math
+import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -95,12 +97,46 @@ def compute_entropy_and_margin(probs: List[float], epsilon: float = 1e-9) -> Tup
     return U0, Delta0
 
 
+def _extract_llm_candidates(raw_text: str, K: int) -> List[Tuple[str, float]]:
+    """Parses compact candidate answers returned by an LLM for text-only open-ended tasks."""
+    text = (raw_text or "").strip()
+    if not text:
+        return []
+
+    parsed_items: List[str] = []
+    # 1. Try JSON array
+    m = re.search(r"\[.*?\]", text, re.DOTALL)
+    if m:
+        try:
+            arr = json.loads(m.group(0))
+            if isinstance(arr, list):
+                parsed_items = [str(x).strip() for x in arr if str(x).strip()]
+        except Exception:
+            parsed_items = []
+
+    # 2. Fall back to line-by-line parsing (strip numbering / bullets)
+    if not parsed_items:
+        for line in text.splitlines():
+            clean = re.sub(r"^\s*(?:\d+[.):]|[-*])\s*", "", line).strip().strip('"').strip("'")
+            if clean:
+                parsed_items.append(clean)
+
+    # Fallback: single line / comma-separated
+    if len(parsed_items) == 1 and "," in parsed_items[0] and len(parsed_items[0]) < 120:
+        parts = [p.strip() for p in parsed_items[0].split(",") if p.strip()]
+        if len(parts) > 1:
+            parsed_items = parts
+
+    return [(item, 1.0 / (idx + 1)) for idx, item in enumerate(parsed_items[: max(K * 2, 5)])]
+
+
 def initialize_deliberation(
     sample: Optional[Sample] = None,
     image: Optional[Any] = None,
     question: str = "",
     choices: Optional[List[str]] = None,
     vlm_client: Optional[Any] = None,
+    llm_client: Optional[Any] = None,
     tau: float = 0.3,
     K: int = 5,
     config: Optional[Any] = None,
@@ -177,33 +213,48 @@ def initialize_deliberation(
             raw_scores = [1.0] * len(candidates)
 
     # -------------------------------------------------------------------------
-    # Mode B: Open-Ended VQA (e.g. OK-VQA, VQA-Introspect)
+    # Mode B: Open-Ended VQA / Text-Only Open-Ended
     # -------------------------------------------------------------------------
     else:
         logger.debug(f"Initializing in Open-Ended mode (target K={K}).")
 
-        if vlm_client is None:
-            raise ValueError("vlm_client is required for open-ended initialization.")
-
         extracted_candidates: List[Tuple[str, float]] = []
-        if target_question:
-            # Query VLM beam search generation
-            vlm_results = vlm_client.generate(
-                image=target_image,
-                prompt=f"Question: {target_question}\nAnswer:",
-                top_k=max(K * 2, 5),
-            )
-            if isinstance(vlm_results, list):
-                for item in vlm_results:
-                    if isinstance(item, tuple) and len(item) == 2:
-                        extracted_candidates.append((str(item[0]), float(item[1])))
-                    elif isinstance(item, Candidate):
-                        extracted_candidates.append((item.text, item.current_belief))
+        if target_image is None and llm_client is not None:
+            if target_question:
+                prompt = (
+                    f"Question: {target_question}\n"
+                    f"Propose up to {K} distinct, plausible final short answers (numbers, expressions, or short phrases) "
+                    "ordered from most likely to least likely.\n"
+                    f"Output ONLY a JSON array of {K} short answer strings, e.g. [\"ans1\", \"ans2\"]:"
+                )
+                llm_raw = llm_client.complete(prompt, max_tokens=120, temperature=0.0)
+                extracted_candidates = _extract_llm_candidates(llm_raw, K=K)
+            if not extracted_candidates:
+                raise RuntimeError(
+                    f"LLM returned no candidates for text-only open-ended question: {target_question!r}"
+                )
+        else:
+            if vlm_client is None:
+                raise ValueError("vlm_client is required for open-ended initialization.")
 
-        if not extracted_candidates:
-            raise RuntimeError(
-                f"VLM returned no candidates for open-ended question: {target_question!r}"
-            )
+            if target_question:
+                # Query VLM beam search generation
+                vlm_results = vlm_client.generate(
+                    image=target_image,
+                    prompt=f"Question: {target_question}\nAnswer:",
+                    top_k=max(K * 2, 5),
+                )
+                if isinstance(vlm_results, list):
+                    for item in vlm_results:
+                        if isinstance(item, tuple) and len(item) == 2:
+                            extracted_candidates.append((str(item[0]), float(item[1])))
+                        elif isinstance(item, Candidate):
+                            extracted_candidates.append((item.text, item.current_belief))
+
+            if not extracted_candidates:
+                raise RuntimeError(
+                    f"VLM returned no candidates for open-ended question: {target_question!r}"
+                )
 
         # Normalize candidate strings and deduplicate while merging probabilities
         seen_texts: Dict[str, Tuple[str, float]] = {}  # norm_text -> (original_display_text, merged_score)

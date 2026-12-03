@@ -31,6 +31,7 @@ from ..controller.action_space import (
     SPECIALIST_AGENTS,
 )
 from ..controller.progress import ProgressState, compute_progress
+from ..controller.reward import RewardEngine
 from ..controller.state_encoder import StateEncoder, FIXED_STATE_DIM
 from ..core.types import Candidate, GoTNode, KnowledgeTuple, Sample, Trace
 from ..datasets.scorers import score_prediction
@@ -76,6 +77,8 @@ class AMGoTEnv:
         llm_choice: str = "qwen2.5-3b",
         embed_choice: str = "all-MiniLM-L6-v2",
         device: Optional[str] = None,
+        state_dim: int = FIXED_STATE_DIM,
+        reward_engine: Optional[RewardEngine] = None,
     ):
         mock_mode = not use_real_models
         self.vlm = vlm_client or VLMClient(model_name_or_choice=vlm_choice, device=device, mock=mock_mode)
@@ -100,10 +103,16 @@ class AMGoTEnv:
         self.lambda_r = float(lambda_r)
         self.penalty_redundancy = float(penalty_redundancy)
         self.penalty_verifier_fail = float(penalty_verifier_fail)
+        self.reward_engine = reward_engine or RewardEngine()
 
         # Subsystems
+        self.observation_dim = int(state_dim)
         self.action_space_mgr = ActionSpaceManager()
-        self.state_encoder = StateEncoder(embedder=self.embedder, fixed_dim=FIXED_STATE_DIM, max_budget=self.max_budget)
+        self.state_encoder = StateEncoder(
+            embedder=self.embedder,
+            fixed_dim=self.observation_dim,
+            max_budget=self.max_budget,
+        )
         self.dispatcher = ReasoningStepDispatcher(vlm_client=self.vlm, llm_client=self.llm)
         self.estimator = RelationEstimator(
             lambda_r=0.5,
@@ -114,7 +123,6 @@ class AMGoTEnv:
 
         # Action and observation space definitions
         self.action_space_size = self.action_space_mgr.total_actions
-        self.observation_dim = FIXED_STATE_DIM
 
         # Episode runtime state
         self.current_sample: Optional[Sample] = None
@@ -182,6 +190,7 @@ class AMGoTEnv:
         init_state: InitialState = initialize_deliberation(
             sample=sample,
             vlm_client=self.vlm,
+            llm_client=self.llm,
             K=self.K,
             tau=self.tau,
         )
@@ -213,6 +222,9 @@ class AMGoTEnv:
             failure_memory=self.failure_memory,
             remaining_budget=self.budget,
             answer_consistency=self.answer_consistency,
+            round_t=self.round_t,
+            max_rounds=self.max_rounds,
+            candidates=self.cand_texts,
         )
 
         valid_mask = self.action_space_mgr.get_valid_mask(
@@ -271,6 +283,10 @@ class AMGoTEnv:
         # -------------------------------------------------------------
         # Case B: Non-Terminal Reasoning Action
         # -------------------------------------------------------------
+        # Snapshot prior state for Stage O reward computation
+        prior_graph = ReasoningGraph.from_dict(self.graph.to_dict())
+        prior_faithfulness = dict(self.current_faithfulness)
+
         # 1. Dispatch action to acquire Evidence
         evidence = self.dispatcher.dispatch(
             action=action_obj,
@@ -281,7 +297,14 @@ class AMGoTEnv:
         )
 
         # 2. Evidence Grounding Pipeline
-        issue = f_issue(self.current_sample.question, self.cand_texts, llm_client=self.llm)
+        issue = f_issue(
+            self.current_sample.question,
+            self.cand_texts,
+            llm_client=self.llm,
+            issue_history=self.issue_history,
+            evidence=evidence,
+            action=action_obj,
+        )
         self.issue_history.append(issue)
         region = f_ground(self.current_sample.image, evidence, vlm_client=self.vlm)
         affected = f_select(evidence, self.cand_texts, llm_client=self.llm)
@@ -326,11 +349,11 @@ class AMGoTEnv:
                 self.graph.add_node(node)
                 admitted_nodes.append(node)
 
-        # 5. Estimate relations between admitted nodes and existing nodes
+        # 5. Estimate relations between admitted nodes and existing nodes (capped per Stage G)
         existing_nodes = [n for n in self.graph.nodes() if n not in admitted_nodes]
         for node_a in admitted_nodes:
-            for node_b in existing_nodes:
-                edge = self.estimator.create_edge_if_valid(node_a, node_b)
+            for src_node, dst_node in self.estimator.select_comparison_pairs(node_a, existing_nodes):
+                edge = self.estimator.create_edge_if_valid(src_node, dst_node)
                 if edge is not None:
                     self.graph.add_edge(edge)
 
@@ -391,14 +414,43 @@ class AMGoTEnv:
             self.done = True
             self.termination_reason = "max_rounds_reached"
 
-        # 11. Compute Reward
-        step_reward, reward_components = self._compute_dense_reward(
+        # 11. Compute Stage O Reward
+        terminal_info: Optional[Dict[str, Any]] = None
+        if terminated:
+            terminal_info = self._generate_terminal_artifacts()
+
+        failing_node_ids = [
+            f["node_id"] for f in v_res.failures if isinstance(f, dict) and "node_id" in f
+        ]
+        num_tokens = max(1, len(evidence.claim.split()) + len(issue.split()))
+        step_reward, rb = self.reward_engine.compute_step_reward(
+            beliefs_curr=self.current_beliefs,
+            beliefs_prev=prior_beliefs,
+            candidates=self.cand_texts,
+            sample=self.current_sample,
+            faithfulness_curr=self.current_faithfulness,
+            faithfulness_prev=prior_faithfulness,
+            graph_curr=self.graph,
+            graph_prev=prior_graph,
             ig=self.progress.IG,
-            faithfulness=self.current_faithfulness,
-            failures=v_res.failures,
             chi=novelty_res.chi,
-            cost=cost,
+            action=action_obj,
+            num_calls=1,
+            num_tokens=num_tokens,
+            new_nodes=admitted_nodes,
+            failing_nodes=failing_node_ids,
             is_terminal=terminated,
+            prediction=terminal_info["normalized_prediction"] if terminal_info else None,
+            final_faithfulness=terminal_info["final_faithfulness"] if terminal_info else 0.5,
+        )
+        reward_components = rb.to_dict()
+        reward_components.update(
+            {
+                "faithfulness": rb.faithfulness_improvement,
+                "redundancy_penalty": rb.redundancy_penalty,
+                "verification_fail_penalty": rb.verification_penalty,
+                "task_score": rb.terminal_reward,
+            }
         )
 
         # 12. Next State & Action Mask
@@ -411,6 +463,9 @@ class AMGoTEnv:
             failure_memory=self.failure_memory,
             remaining_budget=self.budget,
             answer_consistency=self.answer_consistency,
+            round_t=self.round_t,
+            max_rounds=self.max_rounds,
+            candidates=self.cand_texts,
         )
 
         valid_mask = self.action_space_mgr.get_valid_mask(
@@ -438,8 +493,7 @@ class AMGoTEnv:
         }
 
         # If terminated on budget or max rounds, attach final decision & explanation
-        if terminated:
-            terminal_info = self._generate_terminal_artifacts()
+        if terminal_info is not None:
             info.update(terminal_info)
 
         return s_next, step_reward, terminated, False, info
@@ -452,10 +506,35 @@ class AMGoTEnv:
         """Handles explicit Stop action termination."""
         terminal_info = self._generate_terminal_artifacts()
 
-        # Compute terminal reward
+        # Compute Stage O terminal reward (absorbing terminal potential Phi(S_term) = 0)
         task_score = float(terminal_info["task_score"])
         final_faith = float(terminal_info["final_faithfulness"])
-        term_reward = task_score + self.lambda_f * final_faith - cost
+        term_reward, rb = self.reward_engine.compute_step_reward(
+            beliefs_curr=self.current_beliefs,
+            beliefs_prev=self.current_beliefs,
+            candidates=self.cand_texts,
+            sample=self.current_sample,
+            faithfulness_curr=self.current_faithfulness,
+            faithfulness_prev=self.current_faithfulness,
+            graph_curr=self.graph,
+            graph_prev=self.graph,
+            ig=0.0,
+            chi=1,
+            action=action,
+            num_calls=0,
+            num_tokens=0,
+            is_terminal=True,
+            prediction=terminal_info["normalized_prediction"],
+            final_faithfulness=final_faith,
+        )
+        reward_components = rb.to_dict()
+        reward_components.update(
+            {
+                "task_score": task_score,
+                "final_faithfulness": final_faith,
+                "cost": cost,
+            }
+        )
 
         s_term, cs = self.state_encoder.encode(
             sample=self.current_sample,
@@ -466,6 +545,9 @@ class AMGoTEnv:
             failure_memory=self.failure_memory,
             remaining_budget=self.budget,
             answer_consistency=self.answer_consistency,
+            round_t=self.round_t,
+            max_rounds=self.max_rounds,
+            candidates=self.cand_texts,
         )
 
         info = {
@@ -473,12 +555,7 @@ class AMGoTEnv:
             "action": action.to_dict(),
             "budget": self.budget,
             "termination_reason": self.termination_reason,
-            "reward_components": {
-                "task_score": task_score,
-                "final_faithfulness": final_faith,
-                "cost": cost,
-                "total_reward": term_reward,
-            },
+            "reward_components": reward_components,
             "valid_action_mask": np.array([True], dtype=bool),
         }
         info.update(terminal_info)

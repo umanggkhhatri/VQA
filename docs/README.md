@@ -15,6 +15,7 @@ Welcome to the technical documentation repository for **AMGoT-VQA** (*RL-Guided 
 | [Phase 5: Verifier & Failure Memory](phase_5_verifier_failure_memory.md) | Phase 5 | ✅ Complete | Cross-modal visual judge, faithfulness feedback, candidate faithfulness fusion, and persistent failure memory. |
 | [Phase 6: RL Environment](phase_6_rl_env.md) | Phase 6 | ✅ Complete | Gymnasium environment `AMGoTEnv`, factorized action space, dynamic action masking, 128-D state encoder, terminal log-space fusion, and provenance generator. |
 | [Phase 7: Policy & PPO Controller](phase_7_ppo_controller.md) | Phase 7 | ✅ Complete | Complete mathematical RL framework: 483-D state representation, Hierarchical Actor-Critic network, Stage O reward engine with potential-based shaping, and PPO training loop with GAE. |
+| [Real-Model Walkthrough Audit & Issues](real_model_audit_issues.md) | Phases 2–7 | ✅ G1–G5 Fixed | Issues observed during real-model cluster runs (`okvqa`, `scienceqa`, `math`), plan compliance audit, and G1–G5 fixes on `bugs-fixing`. |
 | **Phase 8: Evaluation & Ablations** | Phase 8 | ⏳ Pending | Full benchmark evaluations, 10 ablation studies, and paper table generators. |
 
 ---

@@ -89,6 +89,7 @@ class ReasoningStepDispatcher:
             image=sample.image,
             question=sample.question,
             candidates=candidates,
+            context={"is_text_only": sample.image is None},
             round_num=round_num,
         )
         ev.action = "Invoke"
@@ -114,14 +115,18 @@ class ReasoningStepDispatcher:
             "Investigate finer visual details or spatial relations that further refine or substantiate this finding.\n"
             "State a concise, specific refined claim:"
         )
+        vlm_prompt = (
+            f"Question: {sample.question} Looking closer at '{claim_base}' for '{target_node.candidate}', "
+            "what specific visual detail or object type is visible? Answer:"
+        )
 
         expanded_claim = ""
         if sample.image is not None and self.vlm is not None:
-            preds = self.vlm.generate(sample.image, prompt, top_k=1)
+            preds = self.vlm.generate(sample.image, vlm_prompt, top_k=1)
             expanded_claim = preds[0][0] if preds else ""
 
         if not expanded_claim and self.llm is not None:
-            expanded_claim = self.llm.complete(prompt, max_tokens=40)
+            expanded_claim = self.llm.complete(prompt, max_tokens=60)
 
         if not expanded_claim or not expanded_claim.strip():
             raise RuntimeError("Expand operation failed to obtain a claim from VLM/LLM.")
@@ -129,11 +134,11 @@ class ReasoningStepDispatcher:
         return Evidence(
             round=round_num,
             action="Expand",
-            agent="A_vis",
-            agent_role="Vis",
+            agent="A_vis" if sample.image is not None else "A_log",
+            agent_role="Vis" if sample.image is not None else "Log",
             claim=expanded_claim.strip(),
             confidence=0.85,
-            fact_type="observed_visual",
+            fact_type="observed_visual" if sample.image is not None else "inferred_commonsense",
         )
 
     def _execute_compare(
@@ -152,14 +157,17 @@ class ReasoningStepDispatcher:
             f"What specific observable visual or logical difference in the scene distinguishes '{c1}' from '{c2}'?\n"
             "State the key distinguishing evidence:"
         )
+        vlm_prompt = (
+            f"Question: Regarding '{sample.question}', does the image better support '{c1}' or '{c2}', and why? Answer:"
+        )
 
         diff_claim = ""
         if sample.image is not None and self.vlm is not None:
-            preds = self.vlm.generate(sample.image, prompt, top_k=1)
+            preds = self.vlm.generate(sample.image, vlm_prompt, top_k=1)
             diff_claim = preds[0][0] if preds else ""
 
         if not diff_claim and self.llm is not None:
-            diff_claim = self.llm.complete(prompt, max_tokens=40)
+            diff_claim = self.llm.complete(prompt, max_tokens=60)
 
         if not diff_claim or not diff_claim.strip():
             raise RuntimeError("Compare operation failed to obtain a claim from VLM/LLM.")
@@ -196,9 +204,10 @@ class ReasoningStepDispatcher:
 
         revised_claim = ""
         if self.llm is not None:
-            revised_claim = self.llm.complete(prompt, max_tokens=40)
+            revised_claim = self.llm.complete(prompt, max_tokens=60)
         if not revised_claim and sample.image is not None and self.vlm is not None:
-            preds = self.vlm.generate(sample.image, prompt, top_k=1)
+            vlm_prompt = f"Question: Re-examine '{claim_base}' for '{sample.question}'. What is actually shown? Answer:"
+            preds = self.vlm.generate(sample.image, vlm_prompt, top_k=1)
             revised_claim = preds[0][0] if preds else ""
 
         if not revised_claim or not revised_claim.strip():
@@ -228,10 +237,7 @@ class ReasoningStepDispatcher:
             raise RuntimeError("Cannot execute Verify: GoT graph has no nodes.")
         claim = target_node.evidence or target_node.hypothesis
 
-        verify_prompt = (
-            f"Verification target: \"{claim}\".\n"
-            "Look closely at the image pixels. Is this finding confirmed or disproven by the image?"
-        )
+        verify_prompt = f"Question: Does the image show or confirm that {claim}? Answer yes or no:"
 
         ver_claim = ""
         if sample.image is not None and self.vlm is not None:
@@ -240,7 +246,7 @@ class ReasoningStepDispatcher:
         elif self.llm is not None:
             ver_claim = self.llm.complete(
                 f"Question: {sample.question}\nVerification target: \"{claim}\".\nIs this finding logically consistent and accurate?",
-                max_tokens=40,
+                max_tokens=60,
             )
 
         if not ver_claim or not ver_claim.strip():
@@ -249,8 +255,8 @@ class ReasoningStepDispatcher:
         return Evidence(
             round=round_num,
             action="Verify",
-            agent="A_vis",
-            agent_role="Vis",
+            agent="A_vis" if sample.image is not None else "A_log",
+            agent_role="Vis" if sample.image is not None else "Log",
             claim=ver_claim.strip(),
             confidence=0.90,
             fact_type="observed_visual" if sample.image is not None else "inferred_commonsense",
