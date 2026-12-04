@@ -119,6 +119,15 @@ class AMGoTEnv:
             min_relation_conf=0.5,
             llm_client=self.llm if not getattr(self.llm, "mock", False) else None,
         )
+        from ..verifier.cross_modal import CrossModalVisualJudge
+        from ..verifier.faithfulness import FaithfulnessEvaluator
+
+        self.visual_judge = CrossModalVisualJudge(vlm_client=self.vlm, llm_client=self.llm)
+        self.faithfulness_evaluator = FaithfulnessEvaluator(
+            tau_f=self.tau_f,
+            lambda_c=self.lambda_c,
+            visual_judge=self.visual_judge,
+        )
         self.provenance_gen = ProvenanceGenerator()
 
         # Action and observation space definitions
@@ -130,6 +139,7 @@ class AMGoTEnv:
         self.cand_texts: List[str] = []
         self.current_beliefs: List[float] = []
         self.current_faithfulness: Dict[str, float] = {}
+        self.current_node_faithfulness: Dict[str, float] = {}
         self.answer_consistency: float = 0.5
         self.budget: float = self.max_budget
         self.round_t: int = 0
@@ -210,6 +220,7 @@ class AMGoTEnv:
 
         # Initial neutral faithfulness
         self.current_faithfulness = {c: 0.5 for c in self.cand_texts}
+        self.current_node_faithfulness = {}
         self.answer_consistency = 0.5
 
         # Encode initial state s_0
@@ -385,15 +396,7 @@ class AMGoTEnv:
         )
 
         # 8. Stage J: Systematic Cross-Modal Verification
-        from ..verifier.cross_modal import CrossModalVisualJudge
-        from ..verifier.faithfulness import FaithfulnessEvaluator
-        judge = CrossModalVisualJudge(vlm_client=self.vlm, llm_client=self.llm)
-        verifier = FaithfulnessEvaluator(
-            tau_f=self.tau_f,
-            lambda_c=self.lambda_c,
-            visual_judge=judge,
-        )
-        v_res = verifier.verify_round(
+        v_res = self.faithfulness_evaluator.verify_round(
             graph=self.graph,
             candidates=self.cand_texts,
             image=self.current_sample.image,
@@ -401,6 +404,7 @@ class AMGoTEnv:
             choices=self.current_sample.choices,
         )
         self.current_faithfulness = dict(v_res.candidate_faithfulness)
+        self.current_node_faithfulness = dict(v_res.node_faithfulness)
         self.answer_consistency = float(v_res.verification.answer_consistency)
 
         # 9. Stage K: Persistent Failure Memory Update (Selective update)
@@ -638,7 +642,7 @@ class AMGoTEnv:
             graph=self.graph,
             action_history=self.action_history,
             issue_history=self.issue_history,
-            node_faithfulness=self.current_faithfulness,
+            node_faithfulness=self.current_node_faithfulness,
             failures=self.failure_memory.get_records(),
         )
 

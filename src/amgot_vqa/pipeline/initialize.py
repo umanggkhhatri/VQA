@@ -130,6 +130,49 @@ def _extract_llm_candidates(raw_text: str, K: int) -> List[Tuple[str, float]]:
     return [(item, 1.0 / (idx + 1)) for idx, item in enumerate(parsed_items[: max(K * 2, 5)])]
 
 
+def _score_mc_choices_with_llm(
+    question: str,
+    candidates: List[Candidate],
+    llm_client: Any,
+) -> List[float]:
+    """Scores provided multiple-choice options with LLM for text-only samples (never regenerates choices)."""
+    opts_str = "\n".join(f"{i}: {c.text}" for i, c in enumerate(candidates))
+    prompt = (
+        f"Question: {question}\n"
+        f"Options:\n{opts_str}\n"
+        "Rate how likely each option index (0 to N-1) is to be correct on a scale from 0.0 to 1.0.\n"
+        'Output ONLY a JSON object mapping option index to score, e.g. {"0": 0.1, "1": 0.8}:'
+    )
+    raw = str(llm_client.complete(prompt, max_tokens=100, temperature=0.0) or "").strip()
+    scores = [0.2] * len(candidates)
+
+    m = re.search(r"\{.*?\}", raw, re.DOTALL)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                matched_any = False
+                for i, cand in enumerate(candidates):
+                    val = obj.get(str(i), obj.get(i, obj.get(cand.text)))
+                    if val is not None:
+                        try:
+                            scores[i] = max(0.0, min(1.0, float(val)))
+                            matched_any = True
+                        except (TypeError, ValueError):
+                            pass
+                if matched_any and any(s > 0 for s in scores):
+                    return scores
+        except Exception:
+            pass
+
+    # Lexical fallback if LLM returned choice text or index
+    raw_low = raw.lower()
+    for i, cand in enumerate(candidates):
+        if cand.text.lower() in raw_low or f"option {i}" in raw_low:
+            scores[i] = 0.85
+    return scores if any(s > 0.25 for s in scores) else [1.0] * len(candidates)
+
+
 def initialize_deliberation(
     sample: Optional[Sample] = None,
     image: Optional[Any] = None,
@@ -185,8 +228,10 @@ def initialize_deliberation(
                 )
             )
 
-        # Score choices using VLM
-        if vlm_client is not None and target_question:
+        # Score choices: route text-only MC to LLM when available, otherwise use VLM
+        if target_image is None and llm_client is not None and target_question:
+            raw_scores = _score_mc_choices_with_llm(target_question, candidates, llm_client)
+        elif vlm_client is not None and target_question:
             # Query VLM once for answer candidates to avoid multiple forward passes
             vlm_preds = vlm_client.generate(image=target_image, prompt=target_question, top_k=5)
             scores = []

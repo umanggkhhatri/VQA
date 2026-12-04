@@ -109,8 +109,42 @@ class HierarchicalActorCritic(nn.Module):
         self.W_e = nn.Linear(target_dim, target_dim, bias=False)
         self.v_score = nn.Linear(target_dim, 1, bias=False)
 
-        # Flat action catalog head (47-D) for unified categorical sampling
+        # Flat action catalog head (47-D) retained only for non-standard custom action_dim fallback
         self.flat_action_head = nn.Linear(hidden_dim, action_dim)
+
+        # Precompute catalog slice mapping matching ActionSpaceManager._build_discrete_catalog()
+        n_agents = len(SPECIALIST_AGENTS)
+        expected_catalog_dim = n_agents + 3 * max_nodes + max_candidate_pairs + 1
+        self._use_hierarchical = (action_dim == expected_catalog_dim)
+        if self._use_hierarchical:
+            node_start = n_agents
+            pair_start = n_agents + max_nodes
+            null_slot = n_agents + max_nodes + max_candidate_pairs
+            self._op_specs = [
+                (0, 0, n_agents, list(range(0, n_agents))),
+                (1, n_agents, n_agents + max_nodes, list(range(node_start, node_start + max_nodes))),
+                (
+                    2,
+                    n_agents + max_nodes,
+                    n_agents + max_nodes + max_candidate_pairs,
+                    list(range(pair_start, pair_start + max_candidate_pairs)),
+                ),
+                (
+                    3,
+                    n_agents + max_nodes + max_candidate_pairs,
+                    n_agents + 2 * max_nodes + max_candidate_pairs,
+                    list(range(node_start, node_start + max_nodes)),
+                ),
+                (
+                    4,
+                    n_agents + 2 * max_nodes + max_candidate_pairs,
+                    n_agents + 3 * max_nodes + max_candidate_pairs,
+                    list(range(node_start, node_start + max_nodes)),
+                ),
+                (5, expected_catalog_dim - 1, expected_catalog_dim, [null_slot]),
+            ]
+        else:
+            self._op_specs = []
 
         # -------------------------------------------------------------
         # 4. Critic Head V_phi(s_t) = W_v h_t + b_v (Eq. 13)
@@ -153,16 +187,75 @@ class HierarchicalActorCritic(nn.Module):
         state: torch.Tensor,
         mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Computes flat action logits and critic state value."""
+        """
+        Computes factorized hierarchical action log-probabilities over the catalog (Eq. 8-12):
+          log pi(a=(o, z) | s) = log pi^o(o | s) + log pi^z(z | s, o)
+        and critic state value V(s).
+        """
         s = self._ensure_tensor(state)
         h_t = self.encoder(s)
+        squeeze_batch = (h_t.dim() == 1)
+        if squeeze_batch:
+            h_t = h_t.unsqueeze(0)
 
-        logits = self.flat_action_head(h_t)
+        m_bool = None
         if mask is not None:
-            m = mask.to(dtype=torch.bool, device=logits.device)
-            logits = logits.masked_fill(~m, -1e9)
+            m_bool = mask.to(dtype=torch.bool, device=h_t.device)
+            if m_bool.dim() == 1:
+                m_bool = m_bool.unsqueeze(0)
+
+        if not self._use_hierarchical:
+            logits = self.flat_action_head(h_t)
+            if m_bool is not None:
+                logits = logits.masked_fill(~m_bool, -1e9)
+            value = self.critic(h_t).squeeze(-1)
+            return (logits.squeeze(0), value.squeeze(0)) if squeeze_batch else (logits, value)
+
+        batch_size = h_t.shape[0]
+        op_logits = self.op_head(h_t)  # (B, 6)
+
+        if m_bool is not None:
+            op_valid = torch.zeros((batch_size, NUM_OPERATIONS), dtype=torch.bool, device=h_t.device)
+            for op_idx, start, end, _ in self._op_specs:
+                op_valid[:, op_idx] = m_bool[:, start:end].any(dim=-1)
+            # Safety fallback if an entire batch row had an all-false mask
+            all_false = ~op_valid.any(dim=-1)
+            if all_false.any():
+                op_valid = op_valid.clone()
+                op_valid[all_false, -1] = True
+            op_logits = op_logits.masked_fill(~op_valid, -1e9)
+
+        op_log_probs = torch.log_softmax(op_logits, dim=-1)  # (B, 6)
+        ws_h = self.W_s(h_t)  # (B, target_dim)
+
+        joint_parts: List[torch.Tensor] = []
+        for op_idx, start, end, slot_ids in self._op_specs:
+            slot_t = torch.tensor(slot_ids, dtype=torch.long, device=h_t.device)
+            op_t = torch.tensor([op_idx], dtype=torch.long, device=h_t.device)
+            we_o = self.W_e(self.op_embeddings(op_t))  # (1, target_dim)
+            wz_z = self.W_z(self.target_embeddings(slot_t))  # (K_o, target_dim)
+
+            # u_t(o, z) = v^T tanh(W_s h_t + W_z e_z + W_e e_o) (Eq. 10)
+            att_in = torch.tanh(ws_h.unsqueeze(1) + wz_z.unsqueeze(0) + we_o.unsqueeze(0))
+            target_scores = self.v_score(att_in).squeeze(-1)  # (B, K_o)
+
+            if m_bool is not None:
+                op_tmask = m_bool[:, start:end]
+                no_target = ~op_tmask.any(dim=-1, keepdim=True)
+                safe_tmask = torch.where(no_target, torch.ones_like(op_tmask), op_tmask)
+                target_scores = target_scores.masked_fill(~safe_tmask, -1e9)
+
+            target_log_probs = torch.log_softmax(target_scores, dim=-1)  # (B, K_o)
+            joint_op = op_log_probs[:, op_idx : op_idx + 1] + target_log_probs
+            joint_parts.append(joint_op)
+
+        logits = torch.cat(joint_parts, dim=-1)  # (B, action_dim)
+        if m_bool is not None:
+            logits = logits.masked_fill(~m_bool, -1e9)
 
         value = self.critic(h_t).squeeze(-1)
+        if squeeze_batch:
+            return logits.squeeze(0), value.squeeze(0)
         return logits, value
 
     def compute_hierarchical_logits(

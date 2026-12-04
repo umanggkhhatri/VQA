@@ -409,3 +409,161 @@ class TestRoleConditionedVLMPromptsAndFullContext:
         )
         assert "Prior clues:" in vlm.prompts[-1]
         assert "Avoid:" in vlm.prompts[-1]
+
+
+class TestAuditBugFixesPhase6And7:
+    def test_hierarchical_policy_gradients_flow_through_op_and_target_heads(self):
+        import torch
+        from amgot_vqa.controller.policy import HierarchicalActorCritic
+
+        torch.manual_seed(0)
+        policy = HierarchicalActorCritic(state_dim=483)
+        states = torch.randn(4, 483)
+        masks = torch.ones(4, 47, dtype=torch.bool)
+        actions = torch.tensor([0, 7, 17, 46], dtype=torch.long)
+
+        values, log_probs, entropy = policy.evaluate_actions(states, actions, masks=masks)
+        loss = -(log_probs.mean()) + 0.5 * (values ** 2).mean() - 0.01 * entropy
+        loss.backward()
+
+        for param_name in (
+            "op_head.weight",
+            "op_embeddings.weight",
+            "target_embeddings.weight",
+            "W_s.weight",
+            "W_z.weight",
+            "W_e.weight",
+            "v_score.weight",
+        ):
+            param = dict(policy.named_parameters())[param_name]
+            assert param.grad is not None, f"Missing grad for {param_name}"
+            assert torch.abs(param.grad).sum().item() > 0.0, f"Zero grad for {param_name}"
+
+    def test_text_only_multiple_choice_uses_llm_not_vlm(self):
+        vlm = _RecordingVLM([[("Brain", 0.9)]])
+        llm = _RecordingLLM(['{"0": 0.1, "1": 0.9, "2": 0.05}'])
+        sample = Sample(
+            id="sqa_text",
+            dataset="scienceqa",
+            image=None,
+            question="Which organ pumps blood?",
+            choices=["Brain", "Heart", "Lungs"],
+            answers=["Heart"],
+        )
+        init_state = initialize_deliberation(sample=sample, vlm_client=vlm, llm_client=llm, tau=0.3)
+        assert len(vlm.prompts) == 0
+        assert len(llm.prompts) == 1
+        assert [c.text for c in init_state.candidates] == ["Brain", "Heart", "Lungs"]
+        assert init_state.p0[1] > init_state.p0[0]
+
+    def test_stage_j_batches_vlm_answer_consistency_and_uses_llm_on_text_only(self):
+        from amgot_vqa.verifier.faithfulness import FaithfulnessEvaluator
+
+        vlm = _RecordingVLM([[("red apple", 0.9)]])
+        judge = CrossModalVisualJudge(vlm_client=vlm)
+        evaluator = FaithfulnessEvaluator(visual_judge=judge)
+
+        img = Image.new("RGB", (32, 32), color="red")
+        cands = ["red apple", "green apple", "banana", "pear", "orange"]
+        evaluator.verify_round(graph=ReasoningGraph(), candidates=cands, image=img, question="What fruit?")
+        assert len(vlm.prompts) == 1  # Batched once for all 5 candidates
+
+        llm = _RecordingLLM(['{"0": 0.9, "1": 0.1}'])
+        text_judge = CrossModalVisualJudge(llm_client=llm)
+        text_eval = FaithfulnessEvaluator(visual_judge=text_judge)
+        g = ReasoningGraph()
+        g.add_node(GoTNode(node_id="n0", candidate="2", evidence="factors give x=2", local_support=0.9))
+        res_t = text_eval.verify_round(graph=g, candidates=["2", "4"], image=None, question="Solve?")
+        assert len(llm.prompts) == 1
+        assert res_t.candidate_faithfulness["2"] != res_t.candidate_faithfulness["4"]
+
+    def test_state_encoder_483_encodes_visual_stats_and_got_failure_semantics(self):
+        from amgot_vqa.controller.progress import ProgressState
+        from amgot_vqa.controller.state_encoder import StateEncoder
+
+        embedder = get_embedder(mock=True)
+        enc = StateEncoder(embedder=embedder, fixed_dim=483)
+        img_red = Image.new("RGB", (32, 32), color=(255, 0, 0))
+        img_blue = Image.new("RGB", (32, 32), color=(0, 0, 255))
+
+        s_red, _ = enc.encode(
+            sample=Sample(id="r", dataset="okvqa", image=img_red, question="Color?", answers=["red"]),
+            current_beliefs=[0.5, 0.5],
+            progress=ProgressState(),
+            graph=ReasoningGraph(),
+        )
+        s_blue, _ = enc.encode(
+            sample=Sample(id="b", dataset="okvqa", image=img_blue, question="Color?", answers=["blue"]),
+            current_beliefs=[0.5, 0.5],
+            progress=ProgressState(),
+            graph=ReasoningGraph(),
+        )
+        assert not pytest.approx(s_red[:256].tolist(), abs=1e-5) == s_blue[:256].tolist()
+
+        g = ReasoningGraph()
+        g.add_node(GoTNode(node_id="n0", candidate="red", evidence="bright red surface", reliability=0.9))
+        fmem = FailureMemory()
+        fmem.maybe_record(action="Invoke", issue="repeated color check", novelty_distance=0.9, chi=0, failures=[])
+        s_rich, _ = enc.encode(
+            sample=Sample(id="r", dataset="okvqa", image=img_red, question="Color?", answers=["red"]),
+            current_beliefs=[0.8, 0.2],
+            progress=ProgressState(),
+            graph=g,
+            failure_memory=fmem,
+        )
+        # GoT slice is [264:392] (node semantics fill > index 10); Failure slice is [400:464]
+        assert sum(abs(v) for v in s_rich[280:392]) > 0.0
+        assert sum(abs(v) for v in s_rich[408:464]) > 0.0
+
+    def test_reward_redundancy_for_expand_and_env_provenance_node_faithfulness(self):
+        from amgot_vqa.controller.reward import RewardEngine
+
+        engine = RewardEngine(lambda_d=0.02)
+        sample = Sample(
+            id="s",
+            dataset="okvqa",
+            image=Image.new("RGB", (16, 16), color="red"),
+            question="What color is this object in the scene?",
+            answers=["red"],
+        )
+        _, rb = engine.compute_step_reward(
+            beliefs_curr=[0.5, 0.5],
+            beliefs_prev=[0.5, 0.5],
+            candidates=["a", "b"],
+            sample=sample,
+            faithfulness_curr={"a": 0.5, "b": 0.5},
+            chi=0,
+            action=ReasoningAction(OperationType.EXPAND, target="node_0", target_idx=0, discrete_index=6),
+        )
+        assert rb.redundancy_penalty == pytest.approx(-0.02)
+
+        env = AMGoTEnv(vlm_client=VLMClient(mock=True), llm_client=LLMClient(mock=True), embedder=get_embedder(mock=True), max_rounds=3)
+        env.reset(sample=sample)
+        env.step(0)  # Invoke(Vis) -> adds n_0 and runs Verify
+        _, _, _, _, info_stop = env.step(env.action_space_size - 1)  # Stop
+        prov = info_stop["provenance_explanation"]
+        assert "n_0" in prov["node_faithfulness"]
+
+    def test_train_controller_cli_with_dataset_and_config(self, tmp_path, monkeypatch):
+        from amgot_vqa.controller.train_controller import main as ppo_main
+
+        monkeypatch.setenv("AMGOT_OFFLINE_SYNTHETIC", "1")
+        out_dir = tmp_path / "ppo_out"
+        ppo_main(
+            [
+                "--config",
+                "configs/ppo.yaml",
+                "--dataset",
+                "scienceqa",
+                "--max-samples",
+                "2",
+                "--episodes",
+                "2",
+                "--out-dir",
+                str(out_dir),
+                "--device",
+                "cpu",
+            ]
+        )
+        assert (out_dir / "checkpoint_final.pt").exists()
+        assert (out_dir / "training_curves.json").exists()

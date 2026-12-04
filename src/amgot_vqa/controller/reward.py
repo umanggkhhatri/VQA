@@ -274,11 +274,14 @@ class RewardEngine:
         r_c = -self.lambda_c * c_t
 
         # 6. Redundancy Penalty (Eq. 33)
-        # d_red = 1 - chi for knowledge-acquisition actions
-        is_knowledge_action = (
-            isinstance(action, ReasoningAction) and action.operation == OperationType.INVOKE
-        ) or (action == OperationType.INVOKE) or (str(action).lower() == "invoke")
-        d_red = float(1 - chi) if (is_knowledge_action and chi == 0) else 0.0
+        # d_red = 1 - chi for any non-terminal reasoning action rejected by the novelty gate
+        if isinstance(action, ReasoningAction):
+            is_reasoning_action = action.operation != OperationType.STOP
+        elif isinstance(action, OperationType):
+            is_reasoning_action = action != OperationType.STOP
+        else:
+            is_reasoning_action = str(action).strip().lower() != "stop"
+        d_red = float(1 - chi) if (is_reasoning_action and chi == 0) else 0.0
         r_d = -self.lambda_d * d_red
 
         # 7. Verification Failure Penalty (Eq. 34)

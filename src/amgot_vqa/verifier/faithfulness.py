@@ -147,18 +147,28 @@ class FaithfulnessEvaluator:
                 }
                 failures.append(failure_desc)
 
-        # 2. Compute answer consistency and candidate-level faithfulness
+        # 2. Compute answer consistency (batched once per round) and candidate-level faithfulness
         cand_faith_map: Dict[str, float] = {}
         supporting_paths: Dict[str, SupportingPath] = {}
-        cand_consistencies: List[float] = []
-
-        for cand in candidates:
-            c_i = self.judge.compute_answer_consistency(
-                candidate=cand,
+        batch_cons_fn = getattr(self.judge, "compute_batch_answer_consistency", None)
+        if callable(batch_cons_fn):
+            cons_map = batch_cons_fn(
+                candidates=candidates,
                 question=question,
                 image=image,
                 choices=choices,
             )
+        else:
+            cons_map = {
+                c: self.judge.compute_answer_consistency(
+                    candidate=c, question=question, image=image, choices=choices
+                )
+                for c in candidates
+            }
+        cand_consistencies: List[float] = []
+
+        for cand in candidates:
+            c_i = float(cons_map.get(cand, 0.5))
             cand_consistencies.append(c_i)
 
             # Extract dominant supporting subgraph P_i

@@ -115,23 +115,31 @@ class CrossModalVisualJudge:
         question: str,
         image: Optional[Image.Image],
         choices: Optional[List[str]] = None,
+        precomputed_preds: Optional[List[Tuple[str, float]]] = None,
     ) -> float:
         """
         Computes direct answer-level visual/context consistency c_i in [0.0, 1.0].
+        Reuses precomputed_preds when provided to avoid duplicate VLM beam searches.
         """
         cand_norm = candidate.strip().lower()
         if not cand_norm:
             return 0.0
 
         if image is None:
-            # Text-only consistency via question / candidate lexical or choices check
+            # Text-only consistency via LLM when real LLM is attached, else safe choice prior
+            if self.llm is not None and not getattr(self.llm, "mock", False) and question:
+                scores = self._score_text_consistency([candidate], question)
+                return float(scores.get(candidate, 0.5))
             if choices and cand_norm in [c.strip().lower() for c in choices]:
                 return 1.0 / len(choices)
             return 0.5
 
         if self.vlm is not None:
-            # Query VLM for top predictions
-            preds = self.vlm.generate(image, f"Question: {question}\nAnswer:", top_k=5)
+            preds = (
+                precomputed_preds
+                if precomputed_preds is not None
+                else self.vlm.generate(image, f"Question: {question}\nAnswer:", top_k=5)
+            )
             score = responder_verify(candidate, preds)
             return max(0.0, min(1.0, float(score)))
 
@@ -142,6 +150,63 @@ class CrossModalVisualJudge:
                 return 1.0 / len(choices)
 
         return 0.5
+
+    def _score_text_consistency(self, candidates: List[str], question: str) -> Dict[str, float]:
+        """Scores text-only answer consistency using LLM in a single call (Rule 11 safe)."""
+        import json
+
+        opts = "\n".join(f"{i}: {c}" for i, c in enumerate(candidates))
+        prompt = (
+            f"Question: {question}\nCandidates:\n{opts}\n"
+            "Rate how consistent and plausible each candidate index is as a solution (0.0 to 1.0).\n"
+            'Output ONLY JSON mapping index to float score, e.g. {"0": 0.8, "1": 0.2}:'
+        )
+        raw = str(self.llm.complete(prompt, max_tokens=100, temperature=0.0) or "").strip()
+        out = {c: 0.5 for c in candidates}
+        m = re.search(r"\{.*?\}", raw, re.DOTALL)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+                if isinstance(obj, dict):
+                    for i, c in enumerate(candidates):
+                        val = obj.get(str(i), obj.get(i, obj.get(c)))
+                        if val is not None:
+                            try:
+                                out[c] = max(0.0, min(1.0, float(val)))
+                            except (TypeError, ValueError):
+                                pass
+            except Exception:
+                pass
+        return out
+
+    def compute_batch_answer_consistency(
+        self,
+        candidates: List[str],
+        question: str,
+        image: Optional[Image.Image],
+        choices: Optional[List[str]] = None,
+    ) -> Dict[str, float]:
+        """Computes c_i for all candidates while calling VLM/LLM at most once per round."""
+        if not candidates:
+            return {}
+
+        if image is None and self.llm is not None and not getattr(self.llm, "mock", False) and question:
+            return self._score_text_consistency(candidates, question)
+
+        cached_preds: Optional[List[Tuple[str, float]]] = None
+        if image is not None and self.vlm is not None:
+            cached_preds = self.vlm.generate(image, f"Question: {question}\nAnswer:", top_k=5)
+
+        return {
+            c: self.compute_answer_consistency(
+                candidate=c,
+                question=question,
+                image=image,
+                choices=choices,
+                precomputed_preds=cached_preds,
+            )
+            for c in candidates
+        }
 
     def _vlm_judge(
         self,

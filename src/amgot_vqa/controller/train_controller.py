@@ -20,6 +20,7 @@ import argparse
 import copy
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 import numpy as np
@@ -27,8 +28,12 @@ import torch
 import torch.nn as nn
 from torch.optim import Adam
 
+from amgot_vqa.backbones.embedder import SentenceEmbedder
+from amgot_vqa.backbones.llm import LLMClient
+from amgot_vqa.backbones.vlm import VLMClient
 from amgot_vqa.core.config import AppConfig, PPOConfig, load_config
 from amgot_vqa.core.types import Sample
+from amgot_vqa.datasets.loaders import load_benchmark
 from amgot_vqa.env.amgot_env import AMGoTEnv
 from .action_space import DEFAULT_ACTION_COSTS, ActionSpaceManager
 from .policy import (
@@ -187,7 +192,6 @@ class PPOTrainer:
     ):
         self.policy = policy
         self.env = env
-        self.reward_engine = reward_engine or RewardEngine(gamma=gamma)
 
         # Parse config if supplied
         if config is not None:
@@ -224,6 +228,14 @@ class PPOTrainer:
             self.batch_size = int(batch_size)
             self.ppo_epochs = int(ppo_epochs)
             self.max_episodes = int(max_episodes)
+
+        if reward_engine is not None:
+            self.reward_engine = reward_engine
+        elif config is not None:
+            self.reward_engine = RewardEngine.from_config(config)
+            self.reward_engine.gamma = self.gamma
+        else:
+            self.reward_engine = RewardEngine(gamma=self.gamma)
 
         # Setup device
         if device is None or device == "auto":
@@ -481,9 +493,18 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--config", type=str, default="configs/ppo.yaml", help="Path to YAML configuration")
     parser.add_argument("--episodes", type=int, default=None, help="Override number of training episodes")
     parser.add_argument("--out-dir", type=str, default="results/checkpoints/phase7", help="Output directory for checkpoints")
-    parser.add_argument("--device", type=str, default="auto", help="Compute device (auto, cpu, cuda)")
+    parser.add_argument("--device", type=str, default="auto", help="Compute device (auto, cpu, cuda, cuda:0)")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for reproducibility")
     parser.add_argument("--state-dim", type=int, default=STATE_DIM_483, choices=[STATE_DIM_483, STATE_DIM_128], help="State dimension")
+    parser.add_argument("--real-models", action="store_true", help="Use real frozen VLM/LLM/Embedder backbones instead of mocks")
+    parser.add_argument("--dataset", type=str, default=None, help="Benchmark dataset name (scienceqa, okvqa, vqa_introspect, math)")
+    parser.add_argument("--split", type=str, default=None, help="Dataset split (e.g. train, val, test)")
+    parser.add_argument("--max-samples", type=int, default=None, help="Max dataset samples to cycle during training")
+    parser.add_argument("--data-dir", type=str, default=None, help="Optional dataset root directory (or AMGOT_DATA_DIR)")
+    parser.add_argument("--vlm", type=str, default=None, help="Override VLM backbone choice/path")
+    parser.add_argument("--llm", type=str, default=None, help="Override LLM backbone choice/path")
+    parser.add_argument("--embedder", type=str, default=None, help="Override SentenceEmbedder model name")
+    parser.add_argument("--load-in-8bit", action="store_true", help="Enable 8-bit quantization for CUDA VLM")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -497,23 +518,95 @@ def main(argv: Optional[List[str]] = None) -> None:
     if config_path.exists():
         cfg = load_config(config_path)
 
-    env = AMGoTEnv(state_dim=args.state_dim)
+    # Resolve environment, backbone, and dataset settings from CLI overrides or AppConfig
+    vlm_choice = args.vlm or (cfg.models.vlm_choice if cfg else "blip2_3b")
+    llm_choice = args.llm or (cfg.models.llm_model if cfg else "qwen2.5-3b")
+    embed_choice = args.embedder or (cfg.models.embed_model if cfg else "all-MiniLM-L6-v2")
+    cfg_dev = cfg.models.device if cfg else "auto"
+    raw_dev = args.device if args.device != "auto" else cfg_dev
+    target_dev = "cuda:0" if raw_dev == "cuda" else raw_dev
+    use_8bit = bool(args.load_in_8bit or (cfg.models.load_in_8bit if cfg else False))
+
+    mock_mode = not args.real_models
+    vlm_client = VLMClient(
+        model_name_or_choice=vlm_choice,
+        device=target_dev,
+        load_in_8bit=use_8bit,
+        mock=mock_mode,
+    )
+    llm_client = LLMClient(model_name_or_choice=llm_choice, device=target_dev, mock=mock_mode)
+    embedder = SentenceEmbedder(
+        model_name=embed_choice,
+        device=None if target_dev == "auto" else target_dev,
+        mock=mock_mode,
+    )
+
+    reward_engine = RewardEngine.from_config(cfg) if cfg is not None else RewardEngine()
+    env_kwargs: Dict[str, Any] = {
+        "vlm_client": vlm_client,
+        "llm_client": llm_client,
+        "embedder": embedder,
+        "use_real_models": args.real_models,
+        "state_dim": args.state_dim,
+        "reward_engine": reward_engine,
+    }
+    if cfg is not None:
+        env_kwargs.update(
+            {
+                "max_budget": cfg.reasoning.initial_budget,
+                "max_rounds": cfg.reasoning.T_max,
+                "K": cfg.reasoning.K,
+                "tau": cfg.reasoning.tau,
+                "eta": cfg.terminal.eta_belief_faith,
+                "tau_d": cfg.novelty.tau_d,
+                "tau_r": cfg.novelty.tau_r,
+                "tau_f": cfg.verifier.tau_f,
+                "lambda_c": cfg.verifier.lambda_c,
+            }
+        )
+
+    samples: Optional[List[Sample]] = None
+    ds_name = args.dataset or (cfg.dataset.name if (cfg and (args.real_models or args.data_dir)) else None)
+    if ds_name:
+        ds_split = args.split or (cfg.dataset.split if cfg else "train")
+        ds_limit = args.max_samples if args.max_samples is not None else (cfg.dataset.max_samples if cfg else 50)
+        ds_dir = args.data_dir or os.environ.get("AMGOT_DATA_DIR") or (cfg.dataset.data_dir if cfg else None)
+        samples = load_benchmark(
+            name=ds_name,
+            split=ds_split,
+            max_samples=ds_limit,
+            data_dir=ds_dir,
+        )
+        if not samples:
+            raise RuntimeError(f"Loaded 0 training samples for dataset='{ds_name}', split='{ds_split}'.")
+        logger.info(f"Loaded {len(samples)} training samples from {ds_name} ({ds_split}).")
+    elif args.real_models:
+        raise ValueError("--real-models requires --dataset (or a configured dataset) so PPO trains on real data.")
+    else:
+        logger.warning("Running PPOTrainer CLI in mock smoke mode without --dataset (default synthetic sample).")
+
+    env = AMGoTEnv(**env_kwargs)
     policy = HierarchicalActorCritic(state_dim=args.state_dim)
 
     trainer = PPOTrainer(
         policy=policy,
         env=env,
         config=cfg,
-        device=args.device,
+        device=target_dev,
+        reward_engine=reward_engine,
     )
 
     num_episodes = args.episodes or (cfg.ppo.max_episodes if cfg and cfg.ppo else 10)
-    logger.info(f"Starting PPO Controller Training for {num_episodes} episodes on device '{trainer.device}'...")
+    logger.info(
+        f"Starting PPO Controller Training for {num_episodes} episodes on device '{trainer.device}' "
+        f"(real_models={args.real_models}, state_dim={args.state_dim})..."
+    )
 
     summary = trainer.train(
         episodes=num_episodes,
         save_dir=args.out_dir,
         eval_interval=max(1, num_episodes // 5),
+        samples=samples,
     )
 
     logger.info(

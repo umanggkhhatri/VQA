@@ -194,14 +194,56 @@ class StateEncoder:
         return s_t, cs
 
     def _encode_multimodal(self, sample: Sample, dim: int = 64) -> np.ndarray:
-        """Projects sample question text to specified dimension."""
-        text = sample.question or ""
-        emb = self.embedder.embed(text)
-        flat = np.asarray(emb, dtype=np.float32).flatten()
-        if len(flat) >= dim:
-            return flat[:dim]
-        pad = np.zeros(dim - len(flat), dtype=np.float32)
-        return np.concatenate([flat, pad])
+        """Encodes question, optional choices, and lightweight visual image statistics into dim."""
+        vec = np.zeros(dim, dtype=np.float32)
+        q_text = sample.question or ""
+        q_emb = np.asarray(self.embedder.embed(q_text), dtype=np.float32).flatten()
+
+        has_image = sample.image is not None
+        vis_reserve = 8 if dim >= 32 else 0
+        text_budget = dim - vis_reserve
+
+        if dim >= 128 and sample.choices:
+            q_slots = max(32, int(text_budget * 0.75))
+            c_slots = text_budget - q_slots
+            vec[: min(q_slots, len(q_emb))] = q_emb[: min(q_slots, len(q_emb))]
+            choices_str = " | ".join(str(c) for c in sample.choices[:6])
+            c_emb = np.asarray(self.embedder.embed(choices_str), dtype=np.float32).flatten()
+            vec[q_slots : q_slots + min(c_slots, len(c_emb))] = c_emb[: min(c_slots, len(c_emb))]
+        else:
+            vec[: min(text_budget, len(q_emb))] = q_emb[: min(text_budget, len(q_emb))]
+
+        if has_image and vis_reserve == 8:
+            try:
+                from PIL import Image
+
+                img = sample.image
+                if not isinstance(img, Image.Image) and hasattr(img, "convert"):
+                    img = img.convert("RGB")
+                if isinstance(img, Image.Image):
+                    rgb = img.convert("RGB")
+                    w, h = rgb.size
+                    thumb = np.asarray(rgb.resize((32, 32)), dtype=np.float32) / 255.0
+                    means = thumb.mean(axis=(0, 1))
+                    stds = thumb.std(axis=(0, 1))
+                    vis_feats = np.array(
+                        [
+                            means[0],
+                            means[1],
+                            means[2],
+                            stds[0],
+                            stds[1],
+                            stds[2],
+                            min(1.0, float(w) / 1024.0),
+                            min(1.0, float(h) / 1024.0),
+                        ],
+                        dtype=np.float32,
+                    )
+                    vec[dim - 8 : dim] = vis_feats
+            except Exception:
+                pass
+
+        return vec
 
     def _encode_beliefs(self, beliefs: List[float], k: int = 5) -> np.ndarray:
         """Encodes candidate beliefs into k-dimensional array."""
@@ -212,7 +254,7 @@ class StateEncoder:
         return b
 
     def _encode_got(self, graph: ReasoningGraph, dim: int = 16) -> np.ndarray:
-        """Encodes graph topology, relation distribution, and reliabilities into dim."""
+        """Encodes graph topology, relation distribution, reliabilities, and pooled node semantics."""
         vec = np.zeros(dim, dtype=np.float32)
         if graph.is_empty():
             return vec
@@ -242,6 +284,27 @@ class StateEncoder:
             vec[8] = float(rel_counts["REF"]) / float(num_edges)
 
         vec[9] = float(2 * num_edges) / float(max(num_nodes, 1))
+
+        # For rich 483-D graph slice (dim > 16), pool reliability-weighted node claim embeddings
+        if dim > 16 and nodes:
+            rem = dim - 16
+            node_texts = [str(n.evidence or n.hypothesis or "") for n in nodes[:10] if (n.evidence or n.hypothesis)]
+            if node_texts:
+                embs = np.asarray(self.embedder.embed(node_texts), dtype=np.float32)
+                if embs.ndim == 1:
+                    embs = embs.reshape(1, -1)
+                weights = np.array(
+                    [max(0.05, float(n.reliability)) for n in nodes[: len(node_texts)]],
+                    dtype=np.float32,
+                )
+                weights = weights / np.sum(weights)
+                pooled = np.sum(embs * weights[:, None], axis=0)
+                take = min(rem, pooled.shape[0])
+                vec[16 : 16 + take] = pooled[:take]
+            # Distinct candidates covered by GoT in vec[10]
+            unique_cands = len({str(n.candidate) for n in nodes if n.candidate})
+            vec[10] = min(1.0, float(unique_cands) / 5.0)
+
         return vec
 
     def _encode_faithfulness(
@@ -266,7 +329,7 @@ class StateEncoder:
         return vec
 
     def _encode_failures(self, failure_memory: Optional[FailureMemory], dim: int = 8) -> np.ndarray:
-        """Encodes failure memory diagnostics into dim."""
+        """Encodes failure memory diagnostics and semantic failure embeddings into dim."""
         vec = np.zeros(dim, dtype=np.float32)
         if failure_memory is None or not failure_memory.has_failures():
             return vec
@@ -284,4 +347,21 @@ class StateEncoder:
             for r in recent for d in r.descriptors
         )
         vec[5] = 1.0 if has_contra else 0.0
+
+        if dim > 8 and recent:
+            fail_texts = []
+            for r in recent:
+                if r.issue:
+                    fail_texts.append(f"{r.action}: {r.issue}")
+                for d in r.descriptors[:2]:
+                    if isinstance(d, dict) and d.get("claim"):
+                        fail_texts.append(str(d["claim"]))
+            if fail_texts:
+                embs = np.asarray(self.embedder.embed(fail_texts[:4]), dtype=np.float32)
+                if embs.ndim == 1:
+                    embs = embs.reshape(1, -1)
+                pooled = np.mean(embs, axis=0)
+                take = min(dim - 8, pooled.shape[0])
+                vec[8 : 8 + take] = pooled[:take]
+
         return vec
