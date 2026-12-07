@@ -113,9 +113,17 @@ def compute_choice_accuracy(
                 if normalize_answer(resolved_pred) == normalize_answer(choices[idx]):
                     return 1.0
 
-    # 3. Soft match fallback
-    if norm_gt and (norm_gt in norm_pred or norm_pred in norm_gt):
-        return 1.0
+    # 3. Soft match fallback: require word-boundary-aware comparison
+    # instead of raw substring to prevent "3" matching "13" or "300"
+    if norm_gt and norm_pred:
+        # Only match if the shorter string equals the longer string OR
+        # the shorter string appears as a full word (bounded by spaces/start/end)
+        if len(norm_gt) <= len(norm_pred):
+            if re.search(r'(?:^|\s)' + re.escape(norm_gt) + r'(?:\s|$)', norm_pred):
+                return 1.0
+        else:
+            if re.search(r'(?:^|\s)' + re.escape(norm_pred) + r'(?:\s|$)', norm_gt):
+                return 1.0
 
     return 0.0
 

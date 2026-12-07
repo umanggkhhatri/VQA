@@ -186,13 +186,21 @@ class RelationEstimator:
 
         # Case 1: Competing candidates
         if cand_a and cand_b and cand_a != cand_b:
-            if has_negation or cand_b in text_a or cand_a in text_b:
+            # Only classify as CON when there is explicit contradictory evidence
+            # (negation keywords found AND evidence references the other candidate).
+            # Otherwise, cross-candidate evidence is Independent by default.
+            has_cross_ref = cand_b in text_a or cand_a in text_b
+            if has_negation and has_cross_ref:
                 rel = RelationType.CON.value
                 conf = 0.85
-            else:
-                # Evidence for distinct candidate is mildly contradictory or independent
+            elif has_negation or has_cross_ref:
+                # Mild contradiction: negation present OR cross-reference, but not both
                 rel = RelationType.CON.value
-                conf = 0.70
+                conf = 0.65
+            else:
+                # No explicit contradiction signal -> independent evidence
+                rel = RelationType.IND.value
+                conf = 0.55
         # Case 2: Same candidate
         elif cand_a and cand_b and cand_a == cand_b:
             # Check for refinement

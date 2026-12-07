@@ -1,5 +1,6 @@
 """Utils module for AMGoT-VQA."""
 
+from .math_utils import softmax_stable
 from .text_norm import (
     normalize_answer,
     normalize_choice,
@@ -15,6 +16,7 @@ from .trace_logger import (
 )
 
 __all__ = [
+    "softmax_stable",
     "normalize_answer",
     "normalize_choice",
     "normalize_math",

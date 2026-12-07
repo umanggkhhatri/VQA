@@ -107,8 +107,8 @@ class NoveltyGate:
                 matched_issue = self.issue_history[0]
             D = max(0.0, min(1.0, D))
 
-        # 3. Admission decision: chi = I(D < tau_d and relevance >= tau_r)
-        is_admitted = (D < self.tau_d) and (relevance >= self.tau_r)
+        # 3. Admission decision: chi = I(D < tau_d and relevance > tau_r)
+        is_admitted = (D < self.tau_d) and (relevance > self.tau_r)
         chi = 1 if is_admitted else 0
 
         logger.debug(

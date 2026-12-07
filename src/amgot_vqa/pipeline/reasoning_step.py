@@ -314,7 +314,13 @@ class ReasoningStepDispatcher:
             return None
         if action.target_idx < len(nodes):
             return nodes[action.target_idx]
-        return nodes[-1]
+        # Out-of-bounds target index: log warning and return None instead of silently
+        # falling back to the last node, which would mask action space bugs.
+        logger.warning(
+            f"target_idx={action.target_idx} out of bounds (graph has {len(nodes)} nodes). "
+            "Returning None; caller should handle gracefully."
+        )
+        return None
 
     def _resolve_candidate_pair(self, action: ReasoningAction, candidates: List[str]) -> Tuple[str, str]:
         """Resolves candidate pair from action target index."""

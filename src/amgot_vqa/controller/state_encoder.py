@@ -81,6 +81,7 @@ class StateEncoder:
                 faithfulness_scores=faithfulness_scores,
                 failure_memory=failure_memory,
                 remaining_budget=remaining_budget,
+                answer_consistency=answer_consistency,
                 round_t=round_t,
                 max_rounds=max_rounds,
                 candidates=candidates,
@@ -129,6 +130,7 @@ class StateEncoder:
         faithfulness_scores: Optional[Dict[str, float]] = None,
         failure_memory: Optional[FailureMemory] = None,
         remaining_budget: float = 10.0,
+        answer_consistency: float = 0.5,
         round_t: int = 0,
         max_rounds: int = 5,
         candidates: Optional[List[str]] = None,
@@ -146,12 +148,13 @@ class StateEncoder:
         # 3. g_t in R^128: Graph-of-Thought Representation
         g_t = self._encode_got(graph, dim=128)
 
-        # 4. F_t in R^8: Faithfulness Scores (padded to 8)
+        # 4. F_t in R^8: Faithfulness Scores (padded to 8) + answer_consistency
         F_t = np.zeros(8, dtype=np.float32)
+        F_t[0] = float(np.clip(answer_consistency, 0.0, 1.0))
         if faithfulness_scores:
             cand_list = candidates or list(faithfulness_scores.keys())
-            for i, c in enumerate(cand_list[:8]):
-                F_t[i] = float(np.clip(faithfulness_scores.get(c, 0.5), 0.0, 1.0))
+            for i, c in enumerate(cand_list[:7]):
+                F_t[i + 1] = float(np.clip(faithfulness_scores.get(c, 0.5), 0.0, 1.0))
 
         # 5. h_t in R^64: Failure Memory Representation
         h_t = self._encode_failures(failure_memory, dim=64)

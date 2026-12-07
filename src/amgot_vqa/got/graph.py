@@ -124,11 +124,14 @@ class ReasoningGraph:
         return list(self._edges.values())
 
     def get_nodes_by_candidate(self, candidate: str) -> List[GoTNode]:
-        """Returns all reasoning nodes associated with a specific candidate answer."""
+        """Returns all reasoning nodes associated with a specific candidate answer.
+        Uses exact normalized match only to prevent cross-candidate evidence leakage
+        (e.g., candidate 'A' must NOT match nodes for candidate 'AB').
+        """
         cand_norm = candidate.strip().lower()
         return [
             node for node in self._nodes.values()
-            if node.candidate.strip().lower() == cand_norm or cand_norm in node.candidate.strip().lower()
+            if node.candidate.strip().lower() == cand_norm
         ]
 
     def get_incoming_edges(self, dst: str) -> List[GoTEdge]:

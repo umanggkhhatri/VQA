@@ -91,9 +91,9 @@ class TestGraphOfThought:
         assert 0.0 <= res_ref.confidence <= 1.0
         assert sum(res_ref.distribution.values()) == pytest.approx(1.0, abs=1e-4)
 
-        # 2. Contradiction between competing candidates
-        node_c = GoTNode(node_id="nc", candidate="hawk", evidence="Diurnal raptor active in daylight")
-        node_d = GoTNode(node_id="nd", candidate="owl", evidence="Nocturnal hunter")
+        # 2. Contradiction between competing candidates (requires negation or cross-reference)
+        node_c = GoTNode(node_id="nc", candidate="hawk", evidence="Not an owl; this is a diurnal raptor active in daylight")
+        node_d = GoTNode(node_id="nd", candidate="owl", evidence="Nocturnal hunter unlike hawk species")
         res_con = estimator.estimate_relation(node_c, node_d)
         assert res_con.relation == RelationType.CON.value
         assert res_con.signed_weight == -1.0

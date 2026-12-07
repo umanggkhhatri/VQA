@@ -105,7 +105,7 @@ class ProvenanceGenerator:
             f"Prediction: '{prediction}' (Belief: {final_belief:.3f}, Faithfulness: {final_faithfulness:.3f})."
         ]
         if path.nodes:
-            claims = [f"'{n.evidence}' (support={n.local_support:.2f})" for n in path.nodes[:3]]
+            claims = [f"'{n.evidence or n.hypothesis}' (support={n.local_support:.2f})" for n in path.nodes[:3]]
             summary_lines.append(f"Supporting visual evidence: {', '.join(claims)}.")
         else:
             summary_lines.append("Supported via direct visual consistency fallback.")

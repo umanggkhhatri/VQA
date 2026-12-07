@@ -173,8 +173,10 @@ def f_ground(
         metadata=meta,
     )
 
-    # Attach to evidence regions list
-    if region not in evidence.regions:
+    # Attach to evidence regions list (deduplicate by label and bounding box)
+    existing_keys = {(r.label, tuple(r.box_2d) if r.box_2d else None) for r in evidence.regions}
+    new_key = (region.label, tuple(region.box_2d) if region.box_2d else None)
+    if new_key not in existing_keys:
         evidence.regions.append(region)
 
     return region

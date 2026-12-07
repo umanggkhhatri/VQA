@@ -166,6 +166,8 @@ class AMGoTEnv:
         Returns (s_0, info).
         """
         if seed is not None:
+            self._rng = np.random.default_rng(seed)
+            # Also set legacy seed for backward compat with libraries using np.random
             np.random.seed(seed)
 
         if sample is None:
@@ -575,48 +577,6 @@ class AMGoTEnv:
 
         return s_term, term_reward, True, False, info
 
-    def _compute_dense_reward(
-        self,
-        ig: float,
-        faithfulness: Dict[str, float],
-        failures: List[Dict[str, Any]],
-        chi: int,
-        cost: float,
-        is_terminal: bool = False,
-    ) -> Tuple[float, Dict[str, float]]:
-        """
-        Computes dense multi-component reward:
-          r_t = lambda_ig * IG + lambda_f * mean(F) - cost - penalties
-        """
-        r_ig = self.lambda_ig * max(-1.0, min(1.0, float(ig)))
-        mean_faith = float(np.mean(list(faithfulness.values()))) if faithfulness else 0.5
-        r_faith = self.lambda_f * mean_faith
-        r_cost = -cost
-
-        r_redundancy = -self.penalty_redundancy if chi == 0 else 0.0
-        r_fail = -self.penalty_verifier_fail if len(failures) > 0 else 0.0
-
-        total_r = r_ig + r_faith + r_cost + r_redundancy + r_fail
-
-        # Terminal bonus if ending on this step
-        r_task = 0.0
-        if is_terminal and self.current_sample:
-            t_dec = make_terminal_decision(self.cand_texts, self.current_beliefs, self.current_faithfulness, self.eta)
-            r_task = score_prediction(t_dec.normalized_prediction, self.current_sample)
-            total_r += r_task
-
-        components = {
-            "information_gain": r_ig,
-            "faithfulness": r_faith,
-            "action_cost": r_cost,
-            "redundancy_penalty": r_redundancy,
-            "verification_fail_penalty": r_fail,
-            "task_score": r_task,
-            "total_reward": float(total_r),
-        }
-
-        return float(total_r), components
-
     def _generate_terminal_artifacts(self) -> Dict[str, Any]:
         """Generates terminal decision and provenance explanation."""
         decision: TerminalDecision = make_terminal_decision(
@@ -632,7 +592,11 @@ class AMGoTEnv:
 
         # Generate Provenance Explanation
         final_faith = float(self.current_faithfulness.get(decision.prediction, 0.5))
-        final_belief = float(self.current_beliefs[decision.candidate_idx]) if decision.candidate_idx < len(self.current_beliefs) else 0.5
+        final_belief = (
+            float(self.current_beliefs[decision.candidate_idx])
+            if 0 <= decision.candidate_idx < len(self.current_beliefs)
+            else 0.5
+        )
 
         explanation: ProvenanceExplanation = self.provenance_gen.generate(
             sample=self.current_sample,

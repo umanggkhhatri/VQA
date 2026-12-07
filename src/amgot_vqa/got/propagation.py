@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Union
 import numpy as np
 
 from ..core.types import Candidate
-from ..pipeline.initialize import softmax_stable
+from ..utils.math_utils import softmax_stable
 from .graph import ReasoningGraph
 
 logger = logging.getLogger("AMGoT-VQA.Propagation")
