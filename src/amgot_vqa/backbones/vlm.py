@@ -60,7 +60,7 @@ class VLMClient:
         self.choice = model_name_or_choice.lower()
         self.model_path = VLM_MODEL_PATHS.get(self.choice, model_name_or_choice)
         self.device = _get_device(device)
-        self.load_in_8bit = load_in_8bit and (self.device == "cuda")
+        self.load_in_8bit = load_in_8bit and (self.device is not None and self.device.startswith("cuda"))
         self.mock = mock
 
         self.model = None

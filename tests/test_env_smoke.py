@@ -72,6 +72,34 @@ class TestAMGoTEnvBasics:
         assert valid_mask.shape == (env.action_space_size,)
         assert valid_mask.sum() == 7  # 6 Invoke + 1 Stop
 
+    def test_initial_reset_483_dim(self, env):
+        """RL_T.pdf Eq. (2)-(3): State dimension 483 when configured."""
+        vlm = VLMClient(mock=True)
+        llm = LLMClient(mock=True)
+        embedder = get_embedder(mock=True)
+        env_483 = AMGoTEnv(
+            vlm_client=vlm,
+            llm_client=llm,
+            embedder=embedder,
+            max_budget=5.0,
+            max_rounds=6,
+            state_dim=483,
+        )
+        sample = Sample(
+            id="smoke_reset_483",
+            dataset="scienceqa",
+            image=Image.new("RGB", (64, 64), color="blue"),
+            question="What color is the square?",
+            choices=["blue", "red"],
+            answers=["blue"],
+        )
+
+        obs, info = env_483.reset(sample=sample)
+        assert obs.shape == (483,)
+        assert obs.dtype == np.float32
+        assert not np.isnan(obs).any()
+        assert not np.isinf(obs).any()
+
     def test_stepping_after_done_raises(self, env):
         env.reset()
         # Execute Stop

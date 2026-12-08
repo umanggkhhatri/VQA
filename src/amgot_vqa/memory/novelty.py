@@ -96,15 +96,22 @@ class NoveltyGate:
             D = 0.0
             matched_issue = None
         else:
-            # Vectorized cosine similarity against all prior issues
-            sims = cos(issue_emb, self._history_embeddings)
-            if isinstance(sims, np.ndarray):
-                max_idx = int(np.argmax(sims))
-                D = float(sims[max_idx])
-                matched_issue = self.issue_history[max_idx]
+            # Vectorized cosine similarity: issue_emb (1, d) vs history (N, d)
+            # cos() is a scalar utility — use matrix dot product for batch comparison
+            ie = issue_emb.flatten().astype(np.float32)          # (d,)
+            he = self._history_embeddings.astype(np.float32)     # (N, d)
+            norm_ie = np.linalg.norm(ie)
+            norms_he = np.linalg.norm(he, axis=1)                # (N,)
+            if norm_ie < 1e-12:
+                sims = np.zeros(len(he), dtype=np.float32)
             else:
-                D = float(sims)
-                matched_issue = self.issue_history[0]
+                dots = he @ ie                                   # (N,)
+                denoms = norm_ie * norms_he
+                denoms = np.where(denoms < 1e-12, 1.0, denoms)
+                sims = np.clip(dots / denoms, -1.0, 1.0)
+            max_idx = int(np.argmax(sims))
+            D = float(sims[max_idx])
+            matched_issue = self.issue_history[max_idx]
             D = max(0.0, min(1.0, D))
 
         # 3. Admission decision: chi = I(D < tau_d and relevance > tau_r)

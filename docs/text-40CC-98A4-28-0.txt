@@ -1,0 +1,13 @@
+Submit everything in a single ZIP file with the following deliverables:
+
+1. *Complete source code:* Properly organized, with a README file, requirements.txt, and instructions to run the entire project.
+2. *Project report (PDF):* Research gaps, problem statement, contributions, proposed methodology, architecture, experimental setup, results, and conclusion.
+3. *Models and checkpoints:* Model names, configurations, training hyperparameters, and trained RL controller weights.
+4. *Experimental results:* All numerical results in CSV or Excel format, including comparisons with the base paper, SOTA methods, and component-wise ablation studies.
+5. *Graphs and visualizations:* All graphs in high-resolution PNG format (300 DPI), along with the scripts used to generate them.
+6. *RL training results:* Reward curves, training and validation accuracy, convergence, loss curves, agent-selection distribution, and adaptive stopping analysis.
+7. *Complete pipeline demonstration:* Step-by-step working on at least 5–10 examples of different difficulty levels, including visual grounding boxes, agent selection, GoT construction, belief updates, RL decisions, verification, and final predictions.
+8. *Grounding comparison:* BLIP-2 vs. Grounding DINO in terms of accuracy, grounding quality, faithfulness, and computational cost.
+9. *Raw outputs and logs:* Actual model responses, reasoning trajectories, RL training logs, prompts, execution time, and token consumption.
+
+Make sure you include the results for all the datasets used in the base paper. Everything should be reproducible, and all reported results should come from actual executions. I will review the complete implementation and results

@@ -1,13 +1,17 @@
 """
 Stage M: Faithfulness-Aware Terminal Decision.
 
-Selects the final answer at episode termination using log-space belief-faithfulness fusion:
-  y* = argmax_i [ log(p_{T,i} + eps) + eta * log(F_i + eps) ]
+Selects the final answer at episode termination using log-space belief-faithfulness fusion
+per RL_T.pdf Eq. (35):
+  y* = argmax_i [ eta * log(p_{T,i} + eps) + (1 - eta) * m * log(F_i + eps) ]
+
+where m = 1 for visual questions and m = 0 for text-only questions.
 
 INVARIANTS:
 - Jointly considers accumulated candidate belief p_T and cross-modal faithfulness F_i.
 - Uses the final systematic faithfulness score already computed from Stage J.
 - Applies deterministic answer normalization to the selected candidate text.
+- For text-only samples (m=0), faithfulness is excluded from the fusion.
 - Never crashes on zero beliefs or zero faithfulness (eps protection).
 """
 
@@ -57,12 +61,21 @@ def make_terminal_decision(
     beliefs: List[float],
     faithfulness_scores: Dict[str, float],
     eta: float = 0.5,
+    m: float = 1.0,
     eps: float = 1e-8,
 ) -> TerminalDecision:
     """
-    Selects y* via log-space fusion:
-      score_i = log(p_i + eps) + eta * log(F_i + eps)
+    Selects y* via log-space belief-faithfulness fusion per RL_T.pdf Eq. (35):
+      score_i = eta * log(p_i + eps) + (1 - eta) * m * log(F_i + eps)
       y* = argmax_i score_i
+
+    Args:
+        candidates: List of candidate answers.
+        beliefs: Candidate belief probabilities p_T.
+        faithfulness_scores: Per-candidate faithfulness scores F_i.
+        eta: Belief vs. faithfulness trade-off weight.
+        m: Modality indicator (1.0 for visual questions, 0.0 for text-only).
+        eps: Numerical stability constant.
     """
     if not candidates:
         return TerminalDecision(
@@ -87,10 +100,11 @@ def make_terminal_decision(
 
     f_arr = np.array([float(faithfulness_scores.get(c, 0.5)) for c in cand_texts], dtype=np.float64)
 
-    # Log-space fusion
+    # Log-space fusion per RL_T.pdf Eq. (35):
+    # score_i = eta * log(p_i + eps) + (1 - eta) * m * log(F_i + eps)
     log_p = np.log(np.clip(p_arr, eps, 1.0))
     log_f = np.log(np.clip(f_arr, eps, 1.0))
-    fused_scores = log_p + float(eta) * log_f
+    fused_scores = float(eta) * log_p + (1.0 - float(eta)) * float(m) * log_f
 
     best_idx = int(np.argmax(fused_scores))
     raw_pred = cand_texts[best_idx]

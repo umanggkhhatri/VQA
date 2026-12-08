@@ -14,7 +14,7 @@ models:
 
 reasoning:
   K: 5
-  T_max: 5
+  T_max: 6
   tau: 0.3
   epsilon: 0.3
   eta: 0.85
@@ -36,18 +36,17 @@ verifier:
   tau_f: 0.5
   lambda_c: 1.0
 
+# Reward coefficients per RL_T.pdf Table 2
 reward:
-  lambda_ig: 1.0
-  lambda_f: 1.0
-  lambda_r: 0.5
-  cost_invoke: 0.1
-  cost_expand: 0.05
-  cost_compare: 0.05
-  cost_revise: 0.05
-  cost_verify: 0.05
-  cost_stop: 0.0
-  penalty_redundancy: 0.2
-  penalty_verifier_fail: 0.3
+  lambda_s: 0.50       # Potential-based shaping
+  lambda_f: 0.05       # Faithfulness improvement
+  lambda_g: 0.01       # Graph reliability improvement
+  lambda_u: 0.01       # Information gain
+  lambda_c: 0.03       # Computational cost penalty
+  lambda_d: 0.02       # Redundancy penalty
+  lambda_v: 0.05       # Verification failure penalty
+  lambda_tf: 0.15      # Terminal faithfulness bonus
+  gamma: 0.99          # Discount factor
 
 terminal:
   eta_belief_faith: 0.5

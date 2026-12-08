@@ -99,15 +99,17 @@ class PathsConfig:
 
 @dataclass
 class PPOConfig:
-    lr_actor: float = 0.0003
-    lr_critic: float = 0.001
+    lr: float = 0.0003                 # Single learning rate per RL_T.pdf Table 3
+    lr_actor: float = 0.0003           # Backward compat (aligned to lr)
+    lr_critic: float = 0.0003          # Backward compat (aligned to lr)
     gamma: float = 0.99
     gae_lambda: float = 0.95
     clip_eps: float = 0.2
     entropy_coeff: float = 0.01
     vf_coeff: float = 0.5
     max_grad_norm: float = 0.5
-    batch_size: int = 32
+    rollout_batch_size: int = 256      # RL_T.pdf Table 3: 256 transitions per rollout
+    batch_size: int = 64               # RL_T.pdf Table 3: minibatch size = 64
     ppo_epochs: int = 4
     max_episodes: int = 1000
 

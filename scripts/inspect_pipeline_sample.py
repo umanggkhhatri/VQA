@@ -395,7 +395,7 @@ def run_walkthrough(args: argparse.Namespace) -> None:
         _log_sample_input(rep, sample, len(samples), chosen_idx)
 
         target_dev = "cuda:0" if args.device == "cuda" else args.device
-        vlm = VLMClient(model_name_or_choice=args.vlm, device=target_dev, mock=args.mock)
+        vlm = VLMClient(model_name_or_choice=args.vlm, device=target_dev, mock=args.mock, load_in_8bit=getattr(args, 'load_in_8bit', False))
         llm = LLMClient(model_name_or_choice=args.llm, device=target_dev, mock=args.mock)
         embedder = SentenceEmbedder(
             model_name=args.embedder,
@@ -514,6 +514,7 @@ def main() -> None:
     parser.add_argument("--llm", default="qwen2.5-3b")
     parser.add_argument("--embedder", default="all-MiniLM-L6-v2")
     parser.add_argument("--out-file", default=None, help="Path for saved human-readable report")
+    parser.add_argument("--load-in-8bit", action="store_true", help="Enable 8-bit quantization for VLM")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")

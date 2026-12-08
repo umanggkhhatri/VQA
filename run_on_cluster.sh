@@ -7,6 +7,10 @@
 #   bash run_on_cluster.sh unit         # Run full unit & integration suite
 #   bash run_on_cluster.sh walkthrough  # Step-by-step sample inspection on real models & dataset
 #   bash run_on_cluster.sh baseline     # Run baseline evaluation on uploaded datasets
+#   bash run_on_cluster.sh eval         # Full pipeline evaluation (Phase 8)
+#   bash run_on_cluster.sh ablation     # Run ablation studies (Phase 8)
+#   bash run_on_cluster.sh train_ppo    # PPO training with real models
+#   bash run_on_cluster.sh real_test    # Full real GPU integration test (Phase 8)
 #   bash run_on_cluster.sh all          # Run unit tests + real model tests
 # =============================================================================
 
@@ -50,7 +54,7 @@ cd "${REPO}"
 
 if [[ "${MODE}" == "unit" || "${MODE}" == "all" ]]; then
     echo ">>> Running Unit & Integration Test Suite..."
-    "${PYTEST}" tests/ -v --ignore=tests/test_real_models.py
+    "${PYTEST}" tests/ -v --ignore=tests/test_real_models.py --ignore=tests/test_real_gpu_integration.py
     echo ""
 fi
 
@@ -80,6 +84,51 @@ if [[ "${MODE}" == "baseline" ]]; then
         --device cuda:0 \
         --sample-ratio 0.20 \
         --seed 42
+    echo ""
+fi
+
+if [[ "${MODE}" == "eval" ]]; then
+    echo ">>> Running Full Pipeline Evaluation (Phase 8)..."
+    shift || true
+    "${PYTHON}" scripts/run_eval.py \
+        --device cuda:0 \
+        --policy "${1:-heuristic}" \
+        --max-samples "${2:-50}" \
+        --out-dir results/eval
+    echo ""
+fi
+
+if [[ "${MODE}" == "ablation" ]]; then
+    echo ">>> Running Ablation Studies (Phase 8)..."
+    shift || true
+    "${PYTHON}" scripts/run_ablations.py \
+        --device cuda:0 \
+        --max-samples "${1:-20}" \
+        --out-dir results/ablations
+    echo ""
+fi
+
+if [[ "${MODE}" == "train_ppo" ]]; then
+    echo ">>> Running PPO Training (Phase 8)..."
+    shift || true
+    "${PYTHON}" -m amgot_vqa.controller.train_controller \
+        --config configs/ppo.yaml \
+        --real-models \
+        --dataset "${1:-scienceqa}" \
+        --split validation \
+        --max-samples "${2:-50}" \
+        --episodes "${3:-100}" \
+        --device cuda:0 \
+        --state-dim 483 \
+        --out-dir results/checkpoints/ppo_training
+    echo ""
+fi
+
+if [[ "${MODE}" == "real_test" ]]; then
+    echo ">>> Running Full Real GPU Integration Test (Phase 8)..."
+    "${PYTHON}" tests/test_real_gpu_integration.py \
+        --device cuda:0 \
+        --out-dir results/real_gpu_test
     echo ""
 fi
 

@@ -59,7 +59,7 @@ class AMGoTEnv:
         llm_client: Optional[LLMClient] = None,
         embedder: Optional[SentenceEmbedder] = None,
         max_budget: float = 10.0,
-        max_rounds: int = 5,
+        max_rounds: int = 6,
         K: int = 5,
         tau: float = 0.3,
         eta: float = 0.5,
@@ -67,11 +67,6 @@ class AMGoTEnv:
         tau_r: float = 0.30,
         tau_f: float = 0.50,
         lambda_c: float = 1.0,
-        lambda_ig: float = 1.0,
-        lambda_f: float = 1.0,
-        lambda_r: float = 0.5,
-        penalty_redundancy: float = 0.20,
-        penalty_verifier_fail: float = 0.30,
         use_real_models: bool = False,
         vlm_choice: str = "blip2_3b",
         llm_choice: str = "qwen2.5-3b",
@@ -97,17 +92,19 @@ class AMGoTEnv:
         self.tau_f = float(tau_f)
         self.lambda_c = float(lambda_c)
 
-        # Reward weights
-        self.lambda_ig = float(lambda_ig)
-        self.lambda_f = float(lambda_f)
-        self.lambda_r = float(lambda_r)
-        self.penalty_redundancy = float(penalty_redundancy)
-        self.penalty_verifier_fail = float(penalty_verifier_fail)
+        # Reward engine (all reward coefficients managed by RewardEngine per RL_T.pdf §5)
         self.reward_engine = reward_engine or RewardEngine()
 
         # Subsystems
         self.observation_dim = int(state_dim)
         self.action_space_mgr = ActionSpaceManager()
+
+        # Ablation flags (Phase 8: set by run_ablations.py, default False)
+        self._disable_got_propagation = False    # Ablation 4: skip GoT belief update
+        self._force_all_sup = False              # Ablation 5: all relations become SUP
+        self._skip_verification = False          # Ablation 7: skip cross-modal verifier
+        self._verifier_no_feedback = False       # Ablation 8: run verifier but don't feed into state
+
         self.state_encoder = StateEncoder(
             embedder=self.embedder,
             fixed_dim=self.observation_dim,
@@ -377,17 +374,32 @@ class AMGoTEnv:
             for src_node, dst_node in self.estimator.select_comparison_pairs(node_a, existing_nodes):
                 edge = self.estimator.create_edge_if_valid(src_node, dst_node)
                 if edge is not None:
+                    # Ablation 5: Force all relations to SUP (+1.0)
+                    if self._force_all_sup and edge is not None:
+                        edge.relation = "SUP"
+                        edge.signed_weight = 1.0
                     self.graph.add_edge(edge)
 
         # 6. Stage H: Signed Relational Propagation & Belief Refinement
         prior_beliefs = list(self.current_beliefs)
-        prop_res = refine_candidate_beliefs(
-            candidates=self.candidates,
-            current_beliefs=self.current_beliefs,
-            graph=self.graph,
-            tau=self.tau,
-        )
-        self.current_beliefs = list(prop_res.updated_beliefs)
+        # Ablation 4: Skip GoT propagation (keep beliefs unchanged)
+        if not self._disable_got_propagation:
+            prop_res = refine_candidate_beliefs(
+                candidates=self.candidates,
+                current_beliefs=self.current_beliefs,
+                graph=self.graph,
+                tau=self.tau,
+            )
+            self.current_beliefs = list(prop_res.updated_beliefs)
+        else:
+            # Create a minimal prop_res for downstream compatibility
+            from amgot_vqa.got.propagation import PropagationResult
+            prop_res = PropagationResult(
+                updated_beliefs=list(self.current_beliefs),
+                node_reliabilities={},
+                candidate_graph_evidence={},
+                candidate_beliefs_dict={c.text: b for c, b in zip(self.candidates, self.current_beliefs)},
+            )
 
         # 7. Stage I: Progress Indicators
         self.progress = compute_progress(
@@ -398,16 +410,38 @@ class AMGoTEnv:
         )
 
         # 8. Stage J: Systematic Cross-Modal Verification
-        v_res = self.faithfulness_evaluator.verify_round(
-            graph=self.graph,
-            candidates=self.cand_texts,
-            image=self.current_sample.image,
-            question=self.current_sample.question,
-            choices=self.current_sample.choices,
-        )
-        self.current_faithfulness = dict(v_res.candidate_faithfulness)
-        self.current_node_faithfulness = dict(v_res.node_faithfulness)
-        self.answer_consistency = float(v_res.verification.answer_consistency)
+        # Ablation 7: Skip verification entirely
+        if self._skip_verification:
+            from amgot_vqa.verifier.faithfulness import FaithfulnessResult
+            from amgot_vqa.core.types import Verification
+            v_res = FaithfulnessResult(
+                verification=Verification(
+                    answer_consistency=0.5,
+                    node_visual_support={},
+                    contradiction={},
+                    faithfulness={c: 0.5 for c in self.cand_texts},
+                    failures=[],
+                ),
+                candidate_faithfulness={c: 0.5 for c in self.cand_texts},
+                node_faithfulness={},
+                supporting_paths={},
+                failures=[],
+            )
+        else:
+            v_res = self.faithfulness_evaluator.verify_round(
+                graph=self.graph,
+                candidates=self.cand_texts,
+                image=self.current_sample.image,
+                question=self.current_sample.question,
+                choices=self.current_sample.choices,
+            )
+
+        # Ablation 8: Run verifier but don't update faithfulness (no feedback into state)
+        if not self._verifier_no_feedback:
+            self.current_faithfulness = dict(v_res.candidate_faithfulness)
+            self.current_node_faithfulness = dict(v_res.node_faithfulness)
+            self.answer_consistency = float(v_res.verification.answer_consistency)
+        # else: keep previous faithfulness values (or defaults from reset)
 
         # 9. Stage K: Persistent Failure Memory Update (Selective update)
         self.failure_memory.maybe_record(
@@ -584,6 +618,7 @@ class AMGoTEnv:
             beliefs=self.current_beliefs,
             faithfulness_scores=self.current_faithfulness,
             eta=self.eta,
+            m=1.0 if (self.current_sample is not None and self.current_sample.image is not None) else 0.0,
         )
 
         task_score = 0.0

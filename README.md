@@ -598,9 +598,15 @@ BTP2/
 │   └── trace_logger.py
 ├── scripts/                            # Experiment and evaluation scripts [Phases 2 & 8]
 │   ├── run_baseline.py                 # Frozen-backbone direct-answering baseline runner
-│   ├── run_eval.py                     # Full evaluation across benchmarks [Phase 8]
-│   ├── run_ablations.py                # Automated ablation runner [Phase 8]
-│   └── generate_tables.py              # Auto-generate paper tables from traces [Phase 8]
+│   ├── run_eval.py                     # Full pipeline evaluation across all benchmarks [Phase 8]
+│   ├── run_ablations.py                # Automated 10-ablation runner [Phase 8]
+│   ├── generate_tables.py              # Auto-generate paper tables & figures from traces [Phase 8]
+│   ├── visualize_self_correction.py    # Self-correction success/failure case visualizer [Phase 8]
+│   ├── evaluate_baseline_subset.py     # 20% random subset baseline evaluation
+│   ├── inspect_pipeline_sample.py      # Single-sample step-by-step pipeline inspector
+│   ├── batch_walkthrough.py            # Batch walkthrough (7 samples x 4 datasets)
+│   ├── test_real_models.py             # Real backbone smoke tests
+│   └── download_models.py              # Model/dataset download scripts
 ├── results/                            # Baseline and evaluation output artifacts
 │   └── baseline/                       # Frozen baseline evaluation results, tables & traces
 │       ├── baseline_results.json
@@ -615,7 +621,8 @@ BTP2/
 │   ├── test_verifier.py                # Verifier & failure memory tests [Phase 5]
 │   ├── test_action_mask.py             # Action masking at t=0 [Phase 6]
 │   ├── test_state_encoder.py           # Fixed-dim output verification [Phase 6]
-│   └── test_env_smoke.py               # Random-valid policy smoke test [Phase 6]
+│   ├── test_env_smoke.py               # Random-valid policy smoke test [Phase 6]
+│   └── test_real_gpu_integration.py    # Full real GPU integration test (no mocks) [Phase 8]
 └── personal/                           # [gitignored] Reference papers, notes & legacy notebook
 ```
 
@@ -810,15 +817,17 @@ These rules are **non-negotiable** and must be followed throughout the entire im
 | **Unit tests: PPO & Buffer** | `tests/test_ppo_training.py` | 6 tests verifying GAE computation, minibatch generation, rollout collection, gradient updates, and curves logging |
 | **Cross-phase integration test** | `tests/test_integration_phase7.py` | 2 tests verifying dual-import identity parity and closed-loop training $\to$ checkpoint $\to$ inference $\to$ §17 schema validation |
 
-### Phase 8: Full Evaluation + Ablations
-**Deliverable:** All paper tables and figures
+### Phase 8: Full Evaluation + Ablations — ✅ Completed
+**Deliverable:** Full pipeline evaluation, 10 ablation studies, auto table/figure generation, self-correction visualizations, real GPU integration test (no mocks), RL training with task_score + reward component logging, early stopping, and validation evaluation.
 
-| Task | Module | Acceptance Criteria |
-|---|---|---|
-| Full evaluation script | `scripts/run_eval.py` | Runs on all 4 datasets; saves per-sample JSONL traces |
-| All 10 ablations (§14) | `scripts/run_ablations.py` | Each ablation produces comparable results |
-| Auto table/figure generation | `scripts/generate_tables.py` | Regenerates every paper table from traces |
-| Self-correction visualization | scripts/ | At least 1 success case + 1 failure case |
+| Task | Module | Acceptance Criteria | Status |
+|---|---|---|:---:|
+| Full evaluation script | `scripts/run_eval.py` | Runs on all 4 datasets with heuristic/ppo/random policies; saves per-sample JSONL traces | ✅ Complete |
+| All 10 ablations (§14) | `scripts/run_ablations.py` | Each ablation produces comparable results with CSV + Markdown tables | ✅ Complete |
+| Auto table/figure generation | `scripts/generate_tables.py` | Regenerates main results, efficiency, faithfulness, agent distribution, stopping analysis tables + training curve plots (300 DPI) | ✅ Complete |
+| Self-correction visualization | `scripts/visualize_self_correction.py` | Identifies + renders success and failure self-correction cases from traces | ✅ Complete |
+| Real GPU integration test | `tests/test_real_gpu_integration.py` | No mocks: 7 samples × 4 datasets + 15-episode PPO training + trained inference, all with real BLIP-2/Qwen2.5-3B/MiniLM | ✅ Complete |
+| PPO training bug fixes | `controller/train_controller.py` | Fixed prediction key bug, added task_score logging, reward component decomposition, validation evaluation, early stopping on KL/plateau | ✅ Complete |
 
 ---
 
@@ -1005,14 +1014,26 @@ python -m amgot_vqa.controller.train_controller --config configs/ppo.yaml --epis
 # or via root wrapper:
 python controller/train_controller.py --episodes 50
 
-# Phase 8: Full evaluation
-python scripts/run_eval.py --config configs/default.yaml --datasets scienceqa okvqa vqa_introspect math
+# Phase 8: Full evaluation (all 4 datasets, heuristic policy)
+python scripts/run_eval.py --device cuda:0 --policy heuristic --max-samples 50
 
-# Phase 8: Ablations
-python scripts/run_ablations.py --config configs/default.yaml
+# Phase 8: Full evaluation with trained PPO controller
+python scripts/run_eval.py --device cuda:0 --policy ppo --checkpoint results/checkpoints/checkpoint_best.pt
 
-# Generate paper tables
-python scripts/generate_tables.py --traces outputs/traces/
+# Phase 8: Ablations (all 10 ablation studies)
+python scripts/run_ablations.py --device cuda:0 --max-samples 20
+
+# Phase 8: Generate paper tables and figures from traces
+python scripts/generate_tables.py --traces results/eval/traces --training-curves results/checkpoints/training_curves.json
+
+# Phase 8: Self-correction visualization
+python scripts/visualize_self_correction.py --traces results/eval/traces
+
+# Phase 8: Real GPU integration test (no mocks, 7 samples x 4 datasets + PPO)
+python tests/test_real_gpu_integration.py --device cuda:0
+
+# PARAM-Rudra cluster: submit real GPU test
+bash run_on_cluster.sh real_test
 ```
 
 ---
