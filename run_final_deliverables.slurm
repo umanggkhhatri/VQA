@@ -1,6 +1,5 @@
 #!/bin/bash
 #SBATCH -p gpu
-#SBATCH --nodelist=ragpu007
 #SBATCH --nodes=1
 #SBATCH --gres=gpu:1
 #SBATCH --ntasks=1
