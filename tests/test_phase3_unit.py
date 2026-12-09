@@ -184,6 +184,27 @@ class TestStageAInitialization:
         assert u_uni == pytest.approx(1.0, abs=1e-4)
         assert delta_uni == pytest.approx(0.0, abs=1e-4)
 
+    def test_math_cot_candidate_extraction_and_sign_dedup(self):
+        """Assert MATH CoT extracts trailing JSON or boxed answer and preserves '-' signs."""
+        from amgot_vqa.pipeline.initialize import _extract_llm_candidates
+
+        cot_no_json = "Step 1: x lies in [0, 4].\nStep 2: solving gives x = \\boxed{-5}."
+        cands_no_json = _extract_llm_candidates(cot_no_json, K=5, is_math=True)
+        assert cands_no_json == [("-5", 1.0)]
+
+        cot_with_json = 'Interval [0, 4] considered.\n["-5", "5", "\\frac{1}{2}"]'
+        cands_with_json = _extract_llm_candidates(cot_with_json, K=5, is_math=True)
+        assert [c for c, _ in cands_with_json] == ["-5", "5", "\\frac{1}{2}"]
+
+        class _MathMockLLM:
+            mock = False
+            def complete(self, prompt, max_tokens=512, temperature=0.0):
+                return '["-5", "5", "\\frac{1}{2}"]'
+
+        sample = Sample(id="math_sign_1", dataset="math", image=None, question="Solve x^2 = 25", answers=["-5"])
+        state = initialize_deliberation(sample=sample, llm_client=_MathMockLLM(), tau=0.3, K=5)
+        assert [c.text for c in state.candidates] == ["-5", "5", "\\frac{1}{2}"]
+
 
 # =========================================================================
 # 2. Tests for agents/specialized.py and agents/prompts.py

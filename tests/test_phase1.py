@@ -197,7 +197,7 @@ class TestCoreConfig:
         cfg = load_config(default_path)
         assert isinstance(cfg, AppConfig)
         assert cfg.reasoning.K == 5
-        assert cfg.reasoning.T_max == 5
+        assert cfg.reasoning.T_max == 6
         assert cfg.novelty.tau_d == 0.75
         assert cfg.got.lambda_r == 0.5
         assert cfg.verifier.alpha == 0.6

@@ -24,7 +24,7 @@ from typing import Any, Dict, List, Optional, Union
 import numpy as np
 
 from ..core.types import Candidate
-from ..utils.text_norm import normalize_answer
+from ..utils.text_norm import normalize_answer, normalize_math
 
 logger = logging.getLogger("AMGoT-VQA.Pipeline.Terminal")
 
@@ -108,7 +108,14 @@ def make_terminal_decision(
 
     best_idx = int(np.argmax(fused_scores))
     raw_pred = cand_texts[best_idx]
-    norm_pred = normalize_answer(raw_pred)
+
+    # For text-only samples (m=0, e.g. MATH), use normalize_math() which preserves
+    # math operators (+, -, ^, (), [], \, {, }). normalize_answer() strips all
+    # punctuation and would mangle expressions like "\(x^3 + 2x^2\)" into "x3 2x2".
+    if float(m) == 0.0:
+        norm_pred = normalize_math(raw_pred)
+    else:
+        norm_pred = normalize_answer(raw_pred)
 
     return TerminalDecision(
         prediction=raw_pred,

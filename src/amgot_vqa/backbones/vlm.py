@@ -327,9 +327,12 @@ class VLMClient:
         results = [(a, s) for a, s in results if a.strip()]
 
         if not results:
-            raise RuntimeError(
-                f"VLM '{self.model_path}' generated empty output for prompt: {prompt[:80]!r}"
+            logger.warning(
+                "VLM '%s' generated empty output for prompt: %s — returning fallback 'unknown'",
+                self.model_path,
+                prompt[:80],
             )
+            results = [("unknown", 0.0)]
 
         # Normalize scores to sum to 1.0
         total_sc = sum(s for _, s in results)

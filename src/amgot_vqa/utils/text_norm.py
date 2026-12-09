@@ -294,3 +294,58 @@ def normalize_math(s: str) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
+
+def extract_math_answer(response: str) -> str:
+    """
+    Extracts the final mathematical answer from a free-form LLM response.
+
+    Strategy (in priority order):
+      1. Extract from \\boxed{...} if present (standard MATH benchmark format).
+      2. Look for explicit "the answer is <X>" or "= <X>" patterns near the end.
+      3. Fallback: extract the last number (integer, decimal, or fraction) in the
+         response, since MATH answers are numeric and LLMs state the final answer last.
+      4. If nothing found, return the last non-empty line stripped and normalized.
+    """
+    if not response or not response.strip():
+        return "unknown"
+
+    text = response.strip()
+
+    # 1. \\boxed{...}
+    boxed = _extract_boxed_content(text)
+    if boxed != text:
+        # _extract_boxed_content returns the original text when no \boxed found
+        return normalize_math(boxed)
+
+    # 2. "the answer is ..." or "answer: ..." patterns (case-insensitive, near end)
+    answer_pattern = re.search(
+        r"(?:the\s+)?(?:final\s+)?answer\s*(?:is|:)\s*[\\$]*(.+?)[\.$\s]*$",
+        text,
+        re.IGNORECASE | re.MULTILINE,
+    )
+    if answer_pattern:
+        candidate = answer_pattern.group(1).strip().strip(".$\\ ")
+        # Check if the candidate contains a boxed expression
+        inner_boxed = _extract_boxed_content(candidate)
+        if inner_boxed != candidate:
+            return normalize_math(inner_boxed)
+        # Clean and return if it looks like a value (not another sentence)
+        if len(candidate) < 60:
+            return normalize_math(candidate)
+
+    # 3. Last number in the response (integer, decimal, negative, or fraction)
+    # Match patterns like: 42, 3.14, -7, 2/3, 1/2, 9*pi
+    num_matches = re.findall(
+        r"-?\d+(?:\.\d+)?(?:\s*/\s*\d+(?:\.\d+)?)?",
+        text,
+    )
+    if num_matches:
+        return normalize_math(num_matches[-1].strip())
+
+    # 4. Last non-empty line as fallback
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if lines:
+        return normalize_math(lines[-1])
+
+    return "unknown"
+

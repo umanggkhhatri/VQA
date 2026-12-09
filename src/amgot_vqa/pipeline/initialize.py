@@ -23,7 +23,7 @@ import numpy as np
 
 from ..core.types import Candidate, InitialState, Sample
 from ..utils.math_utils import softmax_stable
-from ..utils.text_norm import normalize_answer
+from ..utils.text_norm import extract_math_answer, normalize_answer, normalize_math
 
 logger = logging.getLogger("AMGoT-VQA.StageA")
 
@@ -63,24 +63,50 @@ def compute_entropy_and_margin(probs: List[float], epsilon: float = 1e-9) -> Tup
     return U0, Delta0
 
 
-def _extract_llm_candidates(raw_text: str, K: int) -> List[Tuple[str, float]]:
+def _extract_llm_candidates(raw_text: str, K: int, is_math: bool = False) -> List[Tuple[str, float]]:
     """Parses compact candidate answers returned by an LLM for text-only open-ended tasks."""
     text = (raw_text or "").strip()
     if not text:
         return []
 
     parsed_items: List[str] = []
-    # 1. Try JSON array
-    m = re.search(r"\[.*?\]", text, re.DOTALL)
-    if m:
-        try:
-            arr = json.loads(m.group(0))
-            if isinstance(arr, list):
-                parsed_items = [str(x).strip() for x in arr if str(x).strip()]
-        except Exception:
-            parsed_items = []
+    # 1. Search JSON arrays from the END of the response; ignore mid-CoT numeric
+    #    intervals like [0, 4] unless the array is at the tail or holds quoted strings.
+    tail_stripped = re.sub(r"[\s`]+$", "", text)
+    bracket_matches = list(re.finditer(r"\[[^\[\]]*\]", tail_stripped, re.DOTALL))
+    for m in reversed(bracket_matches):
+        block = m.group(0)
+        is_at_tail = m.end() == len(tail_stripped)
+        has_strings = '"' in block
+        if is_math and not (is_at_tail or has_strings):
+            continue
+        # Escape LaTeX commands (\frac, \times, \beta, \nabla, \right) before json.loads
+        # so JSON does not silently interpret \f, \t, \b, \n, \r as control chars.
+        escaped_block = re.sub(r'(?<!\\)\\(?=[A-Za-z]{2,})', r'\\\\', block)
+        escaped_block = re.sub(r'(?<!\\)\\(?!["\\/bfnrtu])', r'\\\\', escaped_block)
+        candidates_to_try = (escaped_block, block) if is_math else (block, escaped_block)
+        for candidate_json in candidates_to_try:
+            try:
+                arr = json.loads(candidate_json)
+                if isinstance(arr, list) and arr:
+                    items = [str(x).strip() for x in arr if str(x).strip()]
+                    if items:
+                        parsed_items = items
+                        break
+            except Exception:
+                continue
+        if parsed_items:
+            break
 
-    # 2. Fall back to line-by-line parsing (strip numbering / bullets)
+    # 2. If this is a multi-step math derivation and no JSON array parsed,
+    #    do NOT split prose lines into fake candidates — let extract_math_answer handle it.
+    if not parsed_items and is_math:
+        ans = extract_math_answer(text)
+        if ans and ans != "unknown":
+            return [(ans, 1.0)]
+        return []
+
+    # 3. Fall back to line-by-line parsing (strip numbering / bullets) for short lists
     if not parsed_items:
         for line in text.splitlines():
             clean = re.sub(r"^\s*(?:\d+[.):]|[-*])\s*", "", line).strip().strip('"').strip("'")
@@ -232,14 +258,27 @@ def initialize_deliberation(
         extracted_candidates: List[Tuple[str, float]] = []
         if target_image is None and llm_client is not None:
             if target_question:
+                # For text-only tasks (e.g. MATH), let the LLM solve step-by-step
+                # first, then extract candidate answers. Using max_tokens=512 gives
+                # room for chain-of-thought reasoning. The two-step prompt avoids
+                # the previous failure where the LLM was asked to produce ONLY a
+                # JSON array of answers with max_tokens=120 without solving first,
+                # leading to broken LaTeX fragments as candidates.
                 prompt = (
                     f"Question: {target_question}\n"
-                    f"Propose up to {K} distinct, plausible final short answers (numbers, expressions, or short phrases) "
-                    "ordered from most likely to least likely.\n"
-                    f"Output ONLY a JSON array of {K} short answer strings, e.g. [\"ans1\", \"ans2\"]:"
+                    "Solve step-by-step, then state the final answer.\n"
+                    f"After your solution, output a JSON array of up to {K} "
+                    "distinct plausible final short answers ordered by likelihood, "
+                    'e.g. ["ans1", "ans2"]:'
                 )
-                llm_raw = llm_client.complete(prompt, max_tokens=120, temperature=0.0)
-                extracted_candidates = _extract_llm_candidates(llm_raw, K=K)
+                llm_raw = llm_client.complete(prompt, max_tokens=512, temperature=0.0)
+                extracted_candidates = _extract_llm_candidates(llm_raw, K=K, is_math=True)
+
+                # Fallback: if JSON extraction failed, extract final answer from CoT
+                if not extracted_candidates and llm_raw:
+                    math_ans = extract_math_answer(llm_raw)
+                    if math_ans and math_ans != "unknown":
+                        extracted_candidates = [(math_ans, 1.0)]
             if not extracted_candidates:
                 raise RuntimeError(
                     f"LLM returned no candidates for text-only open-ended question: {target_question!r}"
@@ -250,9 +289,12 @@ def initialize_deliberation(
 
             if target_question:
                 # Query VLM beam search generation
+                # Use "Short answer:" to coax BLIP-2 into producing concise 1-3 word
+                # answers (e.g. "yes", "no", "pizza") rather than full sentences
+                # ("No visible trains in the image") that fail normalized VQA scoring.
                 vlm_results = vlm_client.generate(
                     image=target_image,
-                    prompt=f"Question: {target_question}\nAnswer:",
+                    prompt=f"Question: {target_question}\nShort answer:",
                     top_k=max(K * 2, 5),
                 )
                 if isinstance(vlm_results, list):
@@ -268,9 +310,10 @@ def initialize_deliberation(
                 )
 
         # Normalize candidate strings and deduplicate while merging probabilities
+        # Use normalize_math for text-only tasks so signs/operators (-5 vs 5, x+1 vs x-1) are preserved.
         seen_texts: Dict[str, Tuple[str, float]] = {}  # norm_text -> (original_display_text, merged_score)
         for text, score in extracted_candidates:
-            norm = normalize_answer(text)
+            norm = normalize_math(text) if target_image is None else normalize_answer(text)
             if not norm:
                 norm = text.lower().strip()
             if not norm:

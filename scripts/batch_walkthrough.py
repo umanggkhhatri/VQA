@@ -9,11 +9,13 @@ to stdout / the SLURM log.
 from __future__ import annotations
 
 import argparse
+import csv
 import logging
 import os
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 _REPO = Path(__file__).resolve().parent.parent
 _SRC = _REPO / "src"
@@ -25,6 +27,7 @@ if str(_REPO) not in sys.path:
 from amgot_vqa.backbones.embedder import SentenceEmbedder
 from amgot_vqa.backbones.llm import LLMClient
 from amgot_vqa.backbones.vlm import VLMClient
+from amgot_vqa.controller.policy import HierarchicalActorCritic
 from amgot_vqa.datasets.loaders import load_benchmark
 from amgot_vqa.env.amgot_env import AMGoTEnv
 
@@ -50,9 +53,11 @@ def _run_one_sample(
     out_dir: Path,
     max_rounds: int = 5,
     seed: int = 42,
+    policy_mode: str = "heuristic",
+    ppo_policy: Optional[HierarchicalActorCritic] = None,
 ) -> dict:
     """Run a full walkthrough on one sample, return summary dict."""
-    import random, numpy as np
+    import random
 
     out_file = out_dir / f"{dataset_name}_idx{sample_idx}.md"
     rep = DualReporter(out_file)
@@ -60,16 +65,19 @@ def _run_one_sample(
     result = {
         "dataset": dataset_name,
         "idx": sample_idx,
+        "sample_id": getattr(sample, "id", f"{dataset_name}_{sample_idx}"),
+        "policy": policy_mode,
         "status": "FAIL",
         "task_score": 0.0,
         "prediction": "",
         "ground_truth": "",
         "rounds": 0,
         "wall_time": 0.0,
+        "report_file": str(out_file),
         "error": None,
     }
     try:
-        rep.banner(f"AMGoT-VQA WALKTHROUGH: {dataset_name.upper()} idx={sample_idx}")
+        rep.banner(f"AMGoT-VQA WALKTHROUGH: {dataset_name.upper()} idx={sample_idx} (policy={policy_mode})")
         _log_sample_input(rep, sample, total_in_split, sample_idx)
 
         t0 = time.time()
@@ -94,13 +102,14 @@ def _run_one_sample(
             prior_edges = env.graph.num_edges()
 
             action_idx = _select_action(
-                policy_mode="heuristic",
+                policy_mode=policy_mode,
                 round_idx=round_idx,
                 max_rounds=max_rounds,
                 env=env,
                 state=state,
                 mask=info["valid_action_mask"],
                 rng=rng,
+                ppo_policy=ppo_policy,
             )
 
             t_step = time.time()
@@ -161,8 +170,13 @@ def main():
     parser.add_argument("--vlm", default="blip2_3b")
     parser.add_argument("--llm", default="qwen2.5-3b")
     parser.add_argument("--embedder", default="all-MiniLM-L6-v2")
-    parser.add_argument("--max-rounds", type=int, default=5)
+    parser.add_argument("--policy", default="heuristic", choices=["heuristic", "random", "ppo"])
+    parser.add_argument("--checkpoint", default=None, help="Single PPO checkpoint fallback")
+    parser.add_argument("--checkpoints-dir", default=None, help="Root dir containing <dataset>/checkpoint_best.pt")
+    parser.add_argument("--max-rounds", type=int, default=6)
     parser.add_argument("--samples-per-dataset", type=int, default=7)
+    parser.add_argument("--offset", type=int, default=0, help="Starting sample offset (for disjoint single-split datasets)")
+    parser.add_argument("--stride", type=int, default=1, help="Stride between selected examples to sample diverse difficulties")
     parser.add_argument("--state-dim", type=int, default=483)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-dir", default="results/walkthroughs")
@@ -215,12 +229,38 @@ def main():
 
     for ds in datasets:
         split = "test" if ds in ("scienceqa", "math") else "val"
+        ds_offset = 0 if ds == "scienceqa" else args.offset
+        needed = ds_offset + (n - 1) * max(1, args.stride) + 1
         print(f"\n{'#' * 70}")
-        print(f"  DATASET: {ds} (split={split}) — samples 0..{n-1}")
+        print(f"  DATASET: {ds} (split={split}) — {n} samples (offset={ds_offset}, stride={args.stride})")
         print(f"{'#' * 70}")
 
+        ppo_policy: Optional[HierarchicalActorCritic] = None
+        if args.policy == "ppo":
+            ckpt_path = None
+            if args.checkpoints_dir:
+                cand_best = Path(args.checkpoints_dir) / ds / "checkpoint_best.pt"
+                cand_final = Path(args.checkpoints_dir) / ds / "checkpoint_final.pt"
+                ckpt_path = cand_best if cand_best.is_file() else (cand_final if cand_final.is_file() else None)
+            if ckpt_path is None and args.checkpoint and Path(args.checkpoint).is_file():
+                ckpt_path = Path(args.checkpoint)
+            if ckpt_path is not None:
+                import torch
+                ppo_policy = HierarchicalActorCritic(
+                    state_dim=env.observation_dim, action_dim=env.action_space_size
+                )
+                ppo_policy.load_checkpoint(str(ckpt_path))
+                ppo_policy.to(torch.device(args.device))
+                ppo_policy.eval()
+                print(f"  Loaded PPO checkpoint for {ds}: {ckpt_path}")
+            else:
+                print(f"  WARNING: No PPO checkpoint found for {ds}; falling back to heuristic.")
+
+        ds_out = out_dir / ds
+        ds_out.mkdir(parents=True, exist_ok=True)
+
         try:
-            samples = load_benchmark(name=ds, split=split, max_samples=n)
+            samples = load_benchmark(name=ds, split=split, max_samples=needed)
         except Exception as e:
             print(f"  SKIPPED: Could not load {ds}/{split}: {e}")
             continue
@@ -228,18 +268,22 @@ def main():
             print(f"  WARNING: No samples loaded for {ds}/{split}, skipping.")
             continue
 
-        actual_n = min(n, len(samples))
-        for idx in range(actual_n):
-            print(f"\n  [{ds}] Sample {idx}/{actual_n-1} ...")
+        indices = [ds_offset + k * max(1, args.stride) for k in range(n)]
+        indices = [i for i in indices if i < len(samples)]
+        effective_policy = "ppo" if (args.policy == "ppo" and ppo_policy is not None) else ("heuristic" if args.policy == "ppo" else args.policy)
+        for idx in indices:
+            print(f"\n  [{ds}] Sample idx={idx} ...")
             r = _run_one_sample(
                 env=env,
                 sample=samples[idx],
                 dataset_name=ds,
                 sample_idx=idx,
                 total_in_split=len(samples),
-                out_dir=out_dir,
+                out_dir=ds_out,
                 max_rounds=args.max_rounds,
                 seed=args.seed,
+                policy_mode=effective_policy,
+                ppo_policy=ppo_policy,
             )
             all_results.append(r)
             print(
@@ -285,7 +329,14 @@ def main():
             if r["status"] == "FAIL":
                 print(f"    {r['dataset']} idx={r['idx']}: {r['error']}")
 
-    print("\n  Per-sample reports: " + str(out_dir.resolve()) + "/*.md")
+    summary_csv = out_dir / "walkthrough_summary.csv"
+    if all_results:
+        with open(summary_csv, "w", newline="", encoding="utf-8") as fp:
+            writer = csv.DictWriter(fp, fieldnames=list(all_results[0].keys()))
+            writer.writeheader()
+            writer.writerows(all_results)
+        print(f"\n  Summary CSV: {summary_csv.resolve()}")
+    print("\n  Per-sample reports: " + str(out_dir.resolve()) + "/*/*.md")
     print("=" * 70)
 
 

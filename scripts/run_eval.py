@@ -61,6 +61,12 @@ logging.basicConfig(
 logger = logging.getLogger("AMGoT-VQA.Eval")
 
 DATASETS = ["scienceqa", "okvqa", "vqa_introspect", "math"]
+DEFAULT_EVAL_SPLITS = {
+    "scienceqa": "test",
+    "okvqa": "val",
+    "vqa_introspect": "val",
+    "math": "test",
+}
 METRIC_NAMES = {
     "scienceqa": "Choice Accuracy",
     "okvqa": "VQA Soft Score",
@@ -249,6 +255,7 @@ def evaluate_dataset(
     max_rounds: int,
     seed: int,
     trace_dir: Path,
+    resume: bool = False,
 ) -> Dict[str, Any]:
     """Evaluate all samples from one dataset and return aggregated results."""
     logger.info(f"Evaluating {dataset_name}: {len(samples)} samples, policy={policy_mode}")
@@ -260,9 +267,32 @@ def evaluate_dataset(
     rewards = []
     latencies = []
     all_traces = []
+    seen_ids = set()
 
-    with open(trace_file, "w", encoding="utf-8") as fp:
+    if resume and trace_file.is_file():
+        with open(trace_file, "r", encoding="utf-8") as fp:
+            for line in fp:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    t = json.loads(line)
+                    sid = t.get("sample_id")
+                    if sid:
+                        seen_ids.add(sid)
+                    scores.append(float(t.get("task_score", 0.0)))
+                    rewards.append(float(t.get("total_reward", 0.0)))
+                    latencies.append(float(t.get("runtime", 0.0)))
+                    all_traces.append(t)
+                except Exception:
+                    continue
+        logger.info(f"  Resuming {dataset_name}: {len(seen_ids)} existing traces kept.")
+
+    open_mode = "a" if (resume and trace_file.is_file()) else "w"
+    with open(trace_file, open_mode, encoding="utf-8") as fp:
         for idx, sample in enumerate(samples):
+            if sample.id in seen_ids:
+                continue
             try:
                 trace = run_episode(
                     env=env,
@@ -345,7 +375,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--max-samples", type=int, default=None, help="Max samples per dataset")
     parser.add_argument("--max-rounds", type=int, default=5)
     parser.add_argument("--datasets", nargs="+", default=DATASETS)
-    parser.add_argument("--split", type=str, default="validation")
+    parser.add_argument("--split", type=str, default="auto", help="Split name or 'auto' (test for scienceqa/math, val for okvqa/vqa_introspect)")
+    parser.add_argument("--offset", type=int, default=0, help="Skip first N samples (e.g. to keep eval disjoint from train)")
+    parser.add_argument("--resume", action="store_true", help="Resume from existing JSONL traces if present")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-dir", type=str, default="results/eval")
     parser.add_argument("--mock", action="store_true", help="Use mock backbones (fast, no GPU)")
@@ -407,14 +439,20 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     for ds_name in args.datasets:
         try:
+            ds_split = DEFAULT_EVAL_SPLITS.get(ds_name, "test") if args.split == "auto" else args.split
+            fetch_limit = (args.offset + args.max_samples) if args.max_samples is not None else None
             samples = load_benchmark(
                 name=ds_name,
-                split=args.split,
-                max_samples=args.max_samples,
+                split=ds_split,
+                max_samples=fetch_limit,
                 data_dir=data_dir,
             )
+            if args.offset > 0:
+                samples = samples[args.offset:]
+            if args.max_samples is not None:
+                samples = samples[:args.max_samples]
             if not samples:
-                logger.warning(f"No samples loaded for {ds_name}, skipping.")
+                logger.warning(f"No samples loaded for {ds_name} (split={ds_split}, offset={args.offset}), skipping.")
                 continue
 
             result = evaluate_dataset(
@@ -426,6 +464,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                 max_rounds=args.max_rounds,
                 seed=args.seed,
                 trace_dir=trace_dir,
+                resume=args.resume,
             )
             all_results.append(result)
 
@@ -437,13 +476,28 @@ def main(argv: Optional[List[str]] = None) -> None:
             traceback.print_exc()
 
     # Save consolidated results
-    results_json = out_dir / "eval_results.json"
+    ds_tag = f"_{args.datasets[0]}" if len(args.datasets) == 1 else ""
+    results_json = out_dir / f"eval_results{ds_tag}.json"
     with open(results_json, "w", encoding="utf-8") as fp:
         json.dump(all_results, fp, indent=2, default=str)
     logger.info(f"Results saved to {results_json}")
 
+    # Save CSV summary
+    import csv
+    summary_csv = out_dir / f"eval_summary{ds_tag}.csv"
+    with open(summary_csv, "w", newline="", encoding="utf-8") as fp:
+        writer = csv.DictWriter(
+            fp,
+            fieldnames=["dataset", "metric_name", "num_samples", "accuracy", "total_score", "avg_reward", "avg_latency_sec", "total_wall_clock_sec"],
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        for r in all_results:
+            writer.writerow(r)
+    logger.info(f"CSV summary saved to {summary_csv}")
+
     # Generate summary
-    summary_md = out_dir / "eval_summary.md"
+    summary_md = out_dir / f"eval_summary{ds_tag}.md"
     generate_summary_markdown(all_results, summary_md, args.policy)
 
     # Print summary

@@ -54,6 +54,11 @@ class StateEncoder:
         self.max_budget = float(max_budget)
         self.fixed_k = fixed_k
 
+        # Cache for static multimodal embedding x_0 (question + choices + image stats).
+        # These are invariant within an episode and expensive to recompute (embedder
+        # forward pass + image resize) on every step. Keyed on sample.id.
+        self._x0_cache: Dict[str, np.ndarray] = {}
+
     def encode(
         self,
         sample: Sample,
@@ -139,8 +144,13 @@ class StateEncoder:
         Builds the 483-dimensional state observation vector s_t conforming to RL_T.pdf Eq. (2)-(3):
           s_t = [x_0 (256); p_t (8); g_t (128); F_t (8); h_t (64); u_t (10); m_t (9)] in R^483
         """
-        # 1. x_0 in R^256: Multimodal Question/Context Embedding
-        x_0 = self._encode_multimodal(sample, dim=256)
+        # 1. x_0 in R^256: Multimodal Question/Context Embedding (cached per episode)
+        cache_key = sample.id if sample.id else str(id(sample))
+        if cache_key in self._x0_cache:
+            x_0 = self._x0_cache[cache_key]
+        else:
+            x_0 = self._encode_multimodal(sample, dim=256)
+            self._x0_cache[cache_key] = x_0
 
         # 2. p_t in R^8: Candidate Beliefs (padded to 8)
         p_t = self._encode_beliefs(current_beliefs, k=8)

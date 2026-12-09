@@ -173,7 +173,13 @@ def refine_candidate_beliefs(
         updated_logits.append(updated_logit)
 
     # 3. Softmax normalization -> p_{t+1}
-    p_next = softmax_stable(updated_logits, tau=tau)
+    # CRITICAL: Use tau=1.0 here because updated_logits are already in logit space
+    # (prior_logit = logit(p_curr) + alpha_g * delta_z). Applying tau=0.3 would
+    # multiply these logits by 3.33×, collapsing beliefs to one-hot [1,0,...,0]
+    # after a single round, destroying entropy/IG signals and neutralizing
+    # Stage M faithfulness fusion. The config tau=0.3 is appropriate only for
+    # Stage A initial scoring where inputs are raw similarity scores in [0,1].
+    p_next = softmax_stable(updated_logits, tau=1.0)
 
     # 4. Update Candidate dataclass current_belief attributes if objects passed
     for c, prob in zip(candidates, p_next):

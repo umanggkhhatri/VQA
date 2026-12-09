@@ -435,7 +435,7 @@ class PPOTrainer:
         samples: Optional[List[Sample]] = None,
         val_samples: Optional[List[Sample]] = None,
         kl_threshold: float = 0.03,
-        plateau_patience: int = 50,
+        plateau_patience: int = 10,
     ) -> Dict[str, Any]:
         """
         Runs full training loop per Algorithm 1 from RL_T.pdf.
@@ -454,7 +454,9 @@ class PPOTrainer:
             samples: Training samples to cycle through.
             val_samples: Held-out samples for periodic greedy evaluation (§10 item 10).
             kl_threshold: Early-stop if approx KL exceeds this for 3 consecutive iterations.
-            plateau_patience: Early-stop if avg reward doesn't improve for this many episodes.
+            plateau_patience: Early-stop if avg reward doesn't improve for this many
+                PPO iterations (each iteration collects rollout_batch_size transitions
+                across many episodes, so this counts optimization steps, not raw episodes).
         """
         total_episodes = episodes if episodes is not None else self.max_episodes
         out_dir = Path(save_dir).resolve() if save_dir else None
@@ -465,7 +467,7 @@ class PPOTrainer:
         recent_rewards: List[float] = []
         recent_task_scores: List[float] = []
         kl_violations = 0
-        episodes_since_improvement = 0
+        iters_since_improvement = 0
         early_stopped = False
         ppo_iteration = 0
 
@@ -577,11 +579,14 @@ class PPOTrainer:
                         f"Val AvgRew: {val_scores['avg_reward']:.2f}"
                     )
 
-            # Checkpoint saving (Algorithm 1 line 39: "Save best validation checkpoint")
-            if out_dir:
-                if avg_rew > best_avg_reward and ep >= 5:
-                    best_avg_reward = avg_rew
-                    episodes_since_improvement = 0
+            # Checkpoint saving and improvement tracking
+            # (Algorithm 1 line 39: "Save best validation checkpoint")
+            # Track improvement in PPO iterations (not raw episodes) to avoid
+            # premature early stopping when each rollout batch spans 100+ episodes.
+            if avg_rew > best_avg_reward and ep >= 5:
+                best_avg_reward = avg_rew
+                iters_since_improvement = 0
+                if out_dir:
                     self.policy.save_checkpoint(
                         out_dir / "checkpoint_best.pt",
                         optimizer=self.optimizer,
@@ -593,8 +598,8 @@ class PPOTrainer:
                             "config": self.to_dict(),
                         },
                     )
-                else:
-                    episodes_since_improvement += len(iteration_episode_infos)
+            else:
+                iters_since_improvement += 1
 
             # Early stopping checks
             if metrics["approx_kl"] > kl_threshold:
@@ -609,8 +614,12 @@ class PPOTrainer:
             else:
                 kl_violations = 0
 
-            if ep >= 20 and episodes_since_improvement >= plateau_patience:
-                logger.warning(f"Early stopping: No reward improvement for {plateau_patience} episodes at ep {ep}.")
+            if ppo_iteration >= 3 and iters_since_improvement >= plateau_patience:
+                logger.warning(
+                    f"Early stopping: No reward improvement for {iters_since_improvement} "
+                    f"PPO iterations (patience={plateau_patience}) at ep {ep}, "
+                    f"ppo_iter {ppo_iteration}."
+                )
                 early_stopped = True
                 break
 

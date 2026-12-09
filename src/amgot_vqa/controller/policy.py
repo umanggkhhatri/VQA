@@ -153,9 +153,21 @@ class HierarchicalActorCritic(nn.Module):
 
         # Orthogonal Initialization
         self.apply(lambda m: _init_orthogonal(m, gain=np.sqrt(2)))
-        nn.init.orthogonal_(self.op_head.weight, gain=0.01)
-        nn.init.orthogonal_(self.flat_action_head.weight, gain=0.01)
+        # Use moderate gain on policy heads so initial logits aren't all near-zero.
+        # A very small gain (0.01) made all operations nearly equiprobable, causing
+        # the agent to select STOP ~16% of the time at every step. This led to
+        # extremely short episodes (~2 steps) and insufficient training signal.
+        nn.init.orthogonal_(self.op_head.weight, gain=0.1)
+        nn.init.orthogonal_(self.flat_action_head.weight, gain=0.1)
         nn.init.orthogonal_(self.critic.weight, gain=1.0)
+
+        # Discourage early STOP: set a small negative bias on the Stop operation head
+        # so the untrained policy initially favors reasoning actions over termination.
+        # This does not prevent Stop from being selected — it just shifts the initial
+        # distribution from ~16.7% Stop to ~5-8% Stop, encouraging longer episodes.
+        with torch.no_grad():
+            if self.op_head.bias is not None:
+                self.op_head.bias[OperationType.STOP] = -1.0
 
     def _ensure_tensor(
         self,

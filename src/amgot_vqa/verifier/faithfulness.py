@@ -97,6 +97,13 @@ class FaithfulnessEvaluator:
 
         self.judge = visual_judge or CrossModalVisualJudge()
 
+        # Cache for node visual judgements: node_id -> VisualJudgement.
+        # Nodes are immutable after creation (only added to GoT, never edited),
+        # so their V_u/C_u scores are deterministic and can be cached across rounds.
+        # This avoids re-running the VLM on ALL prior nodes every round
+        # (which caused O(1+2+...+N) = O(N^2/2) VLM calls per episode).
+        self._node_judgement_cache: Dict[str, VisualJudgement] = {}
+
     def verify_round(
         self,
         graph: ReasoningGraph,
@@ -119,9 +126,14 @@ class FaithfulnessEvaluator:
         node_f_map: Dict[str, float] = {}
         failures: List[Dict[str, Any]] = []
 
-        # 1. Evaluate each node in the Graph-of-Thought
+        # 1. Evaluate each node in the Graph-of-Thought (with caching)
         for node in all_nodes:
-            judgement = self.judge.judge_node(node, image=image, question=question)
+            if node.node_id in self._node_judgement_cache:
+                judgement = self._node_judgement_cache[node.node_id]
+            else:
+                judgement = self.judge.judge_node(node, image=image, question=question)
+                self._node_judgement_cache[node.node_id] = judgement
+
             v_u = judgement.V_u
             c_u = judgement.C_u
             f_u = compute_node_faithfulness(v_u, c_u, lambda_c=self.lambda_c)

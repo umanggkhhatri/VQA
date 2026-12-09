@@ -64,8 +64,18 @@ class VerifierConfig:
 
 @dataclass
 class RewardConfig:
+    # RL_T.pdf Table 2: Reward shaping coefficients
+    lambda_s: float = 0.50        # Potential-based shaping
+    lambda_f: float = 0.05        # Faithfulness improvement
+    lambda_g: float = 0.01        # Graph reliability improvement
+    lambda_u: float = 0.01        # Information gain
+    lambda_c: float = 0.03        # Computational cost penalty
+    lambda_d: float = 0.02        # Redundancy penalty
+    lambda_v: float = 0.05        # Verification failure penalty
+    lambda_tf: float = 0.15       # Terminal faithfulness bonus
+    gamma: float = 0.99           # Discount factor
+    # Legacy fields (kept for backward compat)
     lambda_ig: float = 1.0
-    lambda_f: float = 1.0
     lambda_r: float = 0.5
     cost_invoke: float = 0.1
     cost_expand: float = 0.05

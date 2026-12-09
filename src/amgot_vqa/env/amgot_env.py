@@ -190,6 +190,10 @@ class AMGoTEnv:
         self.issue_history.clear()
         self.node_counter = 0
 
+        # Clear per-episode caches to avoid stale data across episodes
+        self.faithfulness_evaluator._node_judgement_cache.clear()
+        self.state_encoder._x0_cache.clear()
+
         self.budget = float(self.max_budget)
         self.round_t = 0
         self.done = False
@@ -623,7 +627,10 @@ class AMGoTEnv:
 
         task_score = 0.0
         if self.current_sample and self.current_sample.answers:
-            task_score = score_prediction(decision.normalized_prediction, self.current_sample)
+            # Use raw prediction for scoring — score_prediction() applies the
+            # correct per-dataset normalization internally (normalize_math for MATH,
+            # normalize_answer for VQA, normalize_choice for ScienceQA).
+            task_score = score_prediction(decision.prediction, self.current_sample)
 
         # Generate Provenance Explanation
         final_faith = float(self.current_faithfulness.get(decision.prediction, 0.5))

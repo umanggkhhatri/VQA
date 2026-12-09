@@ -46,6 +46,7 @@ from amgot_vqa.core.config import load_config
 from amgot_vqa.core.types import Sample, Trace
 from amgot_vqa.datasets.loaders import load_benchmark
 from amgot_vqa.datasets.scorers import score_prediction
+from amgot_vqa.utils.text_norm import extract_math_answer
 from amgot_vqa.utils.trace_logger import TraceLogger, build_blank_round
 
 logging.basicConfig(
@@ -102,6 +103,7 @@ def run_subset_baseline_evaluation(
     device: Optional[str] = None,
     vlm_override: Optional[str] = None,
     llm_override: Optional[str] = None,
+    max_samples: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Evaluates baseline models on a random percentage (default 20%) of each benchmark dataset.
@@ -167,8 +169,14 @@ def run_subset_baseline_evaluation(
         full_samples = load_benchmark(name=ds_name, split=split, max_samples=None)
         total_available = len(full_samples)
 
-        # Sample 20% randomly
-        sampled = sample_random_subset(full_samples, sample_ratio=sample_ratio, seed=seed)
+        # Sample subset
+        if max_samples is not None:
+            # Use fixed count per dataset
+            sampled = sample_random_subset(full_samples, sample_ratio=1.0, seed=seed)
+            sampled = sampled[:max_samples]
+        else:
+            # Sample by ratio
+            sampled = sample_random_subset(full_samples, sample_ratio=sample_ratio, seed=seed)
         num_sampled = len(sampled)
         logger.info(
             f"Dataset {ds_name.upper()}: Total available = {total_available} | "
@@ -187,24 +195,37 @@ def run_subset_baseline_evaluation(
             t0 = time.time()
 
             # Direct generation based on task modality
-            if ds_name == "math" or sample.metadata.get("is_text_only"):
-                # MATH: LLM text-only reasoning
-                pred_raw = llm_client.complete(sample.question, max_tokens=120)
-                pred_clean = pred_raw.strip()
-                candidates_log = [{"text": pred_clean, "p0": 1.0, "p_final": 1.0, "F_final": 1.0}]
-            else:
-                # Multimodal: VLM direct answer
-                if ds_name == "scienceqa":
-                    prompt = format_multiple_choice_prompt(sample.question, sample.choices)
+            try:
+                if ds_name == "math" or sample.metadata.get("is_text_only"):
+                    # MATH: LLM text-only reasoning with math-specific prompt
+                    math_prompt = (
+                        "Solve the following math problem step by step. "
+                        "Put your final numerical answer in \\boxed{}.\n\n"
+                        f"{sample.question}"
+                    )
+                    pred_raw = llm_client.complete(math_prompt, max_tokens=256)
+                    pred_clean = extract_math_answer(pred_raw)
+                    candidates_log = [{"text": pred_clean, "p0": 1.0, "p_final": 1.0, "F_final": 1.0}]
                 else:
-                    prompt = f"Question: {sample.question}\nShort answer:"
+                    # Multimodal: VLM direct answer
+                    if ds_name == "scienceqa":
+                        prompt = format_multiple_choice_prompt(sample.question, sample.choices)
+                    else:
+                        prompt = f"Question: {sample.question}\nShort answer:"
 
-                raw_cand = vlm_client.generate(image=sample.image, prompt=prompt, top_k=2)
-                pred_clean = raw_cand[0][0] if raw_cand else "unknown"
-                candidates_log = [
-                    {"text": ans, "p0": float(sc), "p_final": float(sc), "F_final": 1.0}
-                    for ans, sc in raw_cand
-                ]
+                    raw_cand = vlm_client.generate(image=sample.image, prompt=prompt, top_k=2)
+                    pred_clean = raw_cand[0][0] if raw_cand else "unknown"
+                    candidates_log = [
+                        {"text": ans, "p0": float(sc), "p_final": float(sc), "F_final": 1.0}
+                        for ans, sc in raw_cand
+                    ]
+            except Exception as gen_err:
+                logger.warning(
+                    "[%s] Sample %s generation failed: %s — scoring as 'unknown'",
+                    ds_name.upper(), sample.id, gen_err,
+                )
+                pred_clean = "unknown"
+                candidates_log = [{"text": "unknown", "p0": 0.0, "p_final": 0.0, "F_final": 0.0}]
 
             # Official scoring
             score = score_prediction(prediction=pred_clean, sample=sample)
@@ -381,6 +402,12 @@ def main() -> None:
         help="Datasets to evaluate.",
     )
     parser.add_argument(
+        "--max-samples",
+        type=int,
+        default=None,
+        help="Cap the number of samples per dataset (overrides --sample-ratio if set).",
+    )
+    parser.add_argument(
         "--output-dir",
         type=str,
         default="results/baseline_20pct",
@@ -421,6 +448,7 @@ def main() -> None:
         device=args.device,
         vlm_override=args.vlm,
         llm_override=args.llm,
+        max_samples=args.max_samples,
     )
 
 

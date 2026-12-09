@@ -57,6 +57,12 @@ logging.basicConfig(
 logger = logging.getLogger("AMGoT-VQA.Ablations")
 
 DATASETS = ["scienceqa", "okvqa", "vqa_introspect", "math"]
+DEFAULT_EVAL_SPLITS = {
+    "scienceqa": "test",
+    "okvqa": "val",
+    "vqa_introspect": "val",
+    "math": "test",
+}
 
 # ---------------------------------------------------------------------------
 # Ablation definitions (README Section 14)
@@ -380,7 +386,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--max-rounds", type=int, default=5)
     parser.add_argument("--datasets", nargs="+", default=DATASETS)
-    parser.add_argument("--split", type=str, default="validation")
+    parser.add_argument("--split", type=str, default="auto", help="Split name or 'auto' (test for scienceqa/math, val for okvqa/vqa_introspect)")
+    parser.add_argument("--offset", type=int, default=0, help="Skip first N samples")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out-dir", type=str, default="results/ablations")
     parser.add_argument("--mock", action="store_true")
@@ -418,12 +425,18 @@ def main(argv: Optional[List[str]] = None) -> None:
     all_samples: Dict[str, List[Sample]] = {}
     for ds_name in args.datasets:
         try:
+            ds_split = DEFAULT_EVAL_SPLITS.get(ds_name, "test") if args.split == "auto" else args.split
+            fetch_limit = (args.offset + args.max_samples) if args.max_samples is not None else None
             samples = load_benchmark(
-                name=ds_name, split=args.split, max_samples=args.max_samples, data_dir=data_dir
+                name=ds_name, split=ds_split, max_samples=fetch_limit, data_dir=data_dir
             )
+            if args.offset > 0:
+                samples = samples[args.offset:]
+            if args.max_samples is not None:
+                samples = samples[:args.max_samples]
             if samples:
                 all_samples[ds_name] = samples
-                logger.info(f"Loaded {len(samples)} samples from {ds_name}")
+                logger.info(f"Loaded {len(samples)} samples from {ds_name} (split={ds_split}, offset={args.offset})")
         except Exception as e:
             logger.error(f"Failed to load {ds_name}: {e}")
 
